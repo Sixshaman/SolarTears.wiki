@@ -5,3 +5,219 @@ At the point of writing, the main renderable scene code was taking 641 lines. Th
 Each renderable scene class has a corresponding scene builder class. I.e. there's `BaseRenderableSceneBuilder` for `BaseRenderableScene`, `ModernRenderableSceneBuilder` for `ModernRenderableScene`, and two scene builders for API-specific scenes. Each scene class has its builder as `friend`. This allows for a good API design where only the builder can change the private data of the scene.
 
 The scene builder instance gets created when there's a need to (re)initialize the scene. It takes a reference to the scene being initialized, and after constructing its `Build()` method gets called. This method initializes everything in the scene. After that, the builder can be safely deleted with all its temporary data.
+
+
+A different pattern to mention is *scene description*. It's a declarative description of a scene, with information about the objects, geometries, materials, and how everything is connected together, without any logic code.
+
+To initialize the scene, the programmer writes the scene description, creates a `SceneBuilder` class and passes the description to it. Then the programmer calls the `Build()` method.
+
+
+# Core scene description + builder
+
+In the very beginning of initializing the scene the `SceneDescription` class stands. Despite the name, it's both a description and a builder — it contains the method `BuildScene()` that initializes the `Scene` class. The reason is that core scene initialization code is short and there's not much need to store it in a separate class. 
+
+The `SceneDescription` class maintains the list of objects to fill the scene with. It also contains the info on special scene objects (camera) and descriptions for scene subsystems (renderable scene, physically simulated scene, etc.).
+
+The list of objects in the description is just a simple array:
+```cpp
+//Scene description objects
+std::vector<SceneDescriptionObject> mSceneObjects;
+```
+
+Where `SceneDescriptionObject` contains all the info the scene object might need — id, location, and references to the components maintained by scene subsystems (renderable mesh, animation skeleton, etc). The id is assigned in the constructor and never changed, while the location can be set with the `SetLocation()` method:
+```cpp
+//SceneDescriptionObject.cpp
+
+void SceneDescriptionObject::SetLocation(const SceneObjectLocation& location)
+{
+	mLocation = location;
+}
+```
+
+`SceneDescriptionObject` refers to the attached mesh (and potentially all other components) by the mesh name:
+```cpp
+//SceneDescriptionObject.hpp
+
+std::string mMeshComponentName;
+
+//...
+
+const std::string& GetMeshComponentName() const;
+void SetMeshComponentName(const std::string& meshComponentName);
+```
+
+The mesh name gets stripped during the scene build. However, it's the only way to attach meshes to scene objects when describing the scene.
+
+Returning to `SceneDescription`, I mentioned special scene object infos. For now the only special object is the camera:
+```cpp
+//SceneDescription.hpp
+
+//Special object description
+SceneCameraComponent mSceneCameraComponent;
+```
+
+Where `SceneCameraComponent` is defined just as FOV + aspect ratio. The scene object for the camera always gets created with the description, and there's no other way to create it. In other words, every scene description contains a single camera scene object.
+
+`SceneDescriptionObjects` can't be manually added to the scene description. Instead, `CreateEmptySceneObject()` method should be used:
+```cpp
+SceneDescriptionObject& CreateEmptySceneObject();
+```
+
+This method creates a new object with unique id and adds it to the scene description object list. 
+
+To obtain the camera scene object (to set its location or attach a mesh to it), call `SceneDescription::GetCameraSceneObject()`:
+```cpp
+SceneDescriptionObject& GetCameraSceneObject();
+```
+
+Finally, `SceneDescription` also stores subsystem descriptions together with methods to fill them in:
+```cpp
+//Scene subsystem descriptions
+RenderableSceneDescription mRenderableComponentDescription;
+
+///...
+RenderableSceneDescription& GetRenderableComponent();
+```
+
+## BuildScene
+As I said earlier, `SceneDescription` class is also a builder. This means it has a method to build the scene:
+```cpp
+void BuildScene(Scene* scene, BaseRenderableScene* renderableComponent, const std::unordered_map<std::string_view, RenderableSceneObjectHandle>& meshHandles);
+```
+
+Here, `scene` is the scene to be built, `renderableComponent` is the renderable scene subsystem (already built), and `meshHandles` is a map "Mesh name -> renderable scene handle". This handle is the opaque reference to the scene object, and it's explained [explained](https://github.com/Sixshaman/SolarTears/wiki/How-the-scene-works#renderablesceneobjecthandle) in "How the scene works" page.
+
+The method itself does 4 things:
+1. It fills the `Scene::mSceneObjects` vector, assigning `RenderableHandle` for objects with attached meshes;
+2. It initializes the `Scene::mCurrFrameRenderableUpdates` vector for non-static scene objects, to make it possible to update them;
+3. It sets the camera parameters from `mSceneCameraComponent` data;
+4. It assigns scene subsystem components (`Scene::mRenderableComponentRef` gets assigned to `renderableComponent`, etc).
+
+Nothing less, nothing more.
+
+# RenderableSceneDescription
+The class `RenderableSceneDescription` is used to describe everything renderable in the scene. It binds together all renderable objects using assignable names. Each renderable object refers to assets, which is also done by the name.
+
+The objects are meshes, which consist of multiple submeshes. Each submesh refers to a single geometry and a single material:
+```cpp
+struct RenderableSceneSubmeshData
+{
+	std::string GeometryName;
+	std::string MaterialName;
+};
+
+struct RenderableSceneMeshData
+{
+	std::vector<RenderableSceneSubmeshData> Submeshes;
+	uint32_t                                MeshFlags;
+};
+```
+
+The `MeshFlags` parameter is optional flags for the mesh. Currently the only flag marks the mesh as a non-static object:
+```cpp
+enum class RenderableSceneMeshFlags: uint32_t
+{
+	NonStatic = 0x01,
+};
+```
+
+The geometry data is just a buffer of vertices and a buffer of triangle indices. This mimicks the most graphics API approach:
+```cpp
+struct RenderableSceneGeometryData
+{
+	std::vector<RenderableSceneVertex> Vertices;
+	std::vector<RenderableSceneIndex>  Indices;
+};
+```
+
+The material data for now is just a reference to a texture and a normal map:
+```cpp
+struct RenderableSceneMaterialData
+{
+	std::wstring TextureFilename;
+	std::wstring NormalMapFilename;
+};
+```
+
+The `RenderableSceneMesh` just stores the hash tables of all the structs above:
+```cpp
+std::unordered_map<std::string, RenderableSceneMeshData> mSceneMeshes;
+
+std::unordered_map<std::string, RenderableSceneGeometryData> mSceneGeometries;
+std::unordered_map<std::string, RenderableSceneMaterialData> mSceneMaterials;
+```
+
+The keys to these hash tables are mesh names, geometry names, and material names, respectively. No surprises here.
+
+Adding the new object to the description is done from bottom to top. First, the programmer needs to fill in the material and geometry descriptions and add them into the `RenderableSceneDescription` instance with the corresponding methods:
+```cpp
+void AddMaterial(const std::string& name, RenderableSceneMaterialData&& material);
+void AddGeometry(const std::string& name, RenderableSceneGeometryData&& geometry);
+```
+
+Second, they add an empty mesh to the scene description with another method:
+```cpp
+void AddMesh(const std::string& name);
+```
+
+Third, they create all required submeshes and add them to this mesh directly:
+```cpp
+void AddSubmesh(const std::string& meshName, RenderableSceneSubmeshData&& submesh);
+```
+
+If they want a dynamic object, they also need to mark the mesh as non-static:
+```cpp
+void MarkMeshAsNonStatic(const std::string& name);
+```
+
+An example of filling in the scene object:
+```cpp
+DirectX::XMFLOAT3 objectPositions[] =
+{
+	DirectX::XMFLOAT3(-1.0f, -1.0f,  1.0f),
+	DirectX::XMFLOAT3(-1.0f,  1.0f,  1.0f),
+	DirectX::XMFLOAT3( 1.0f,  1.0f,  1.0f),
+	DirectX::XMFLOAT3( 1.0f, -1.0f,  1.0f)
+};
+
+DirectX::XMFLOAT3 objectNormals[] =
+{
+	DirectX::XMFLOAT3( 0.0f,  0.0f, -1.0f),
+	DirectX::XMFLOAT3( 0.0f,  0.0f, -1.0f),
+	DirectX::XMFLOAT3( 0.0f,  0.0f, -1.0f),
+	DirectX::XMFLOAT3( 0.0f,  0.0f, -1.0f)
+};
+
+DirectX::XMFLOAT2 objectTexcoords[] =
+{
+	DirectX::XMFLOAT2(0.0f, 1.0f),
+	DirectX::XMFLOAT2(0.0f, 0.0f),
+	DirectX::XMFLOAT2(1.0f, 0.0f),
+	DirectX::XMFLOAT2(1.0f, 1.0f)
+};
+
+RenderableSceneGeometryData meshGeometry;
+for(size_t i = 0; i < 4; i++)
+{
+	meshGeometry.Vertices.push_back(RenderableSceneVertex
+	{
+		.Position = objectPositions[i];
+		.Normal   = objectNormals[i];
+		.Texcoord = objectTexcoords[i];
+	});
+}
+
+meshGeometry.Indices =
+{
+	0, 1, 2,
+	0, 2, 3
+};
+
+renderableDescription.AddGeometry("Square", std::move(meshGeometry));
+renderableDescription.AddMesh("TestMesh");
+renderableDescription.AddSubmesh("TestMesh", RenderableSceneSubmeshData
+{
+	.GeometryName = "Square",
+	.MaterialName = "TestMaterial"
+});
+```
