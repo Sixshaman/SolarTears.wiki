@@ -223,4 +223,38 @@ renderableDescription.AddSubmesh("TestMesh", RenderableSceneSubmeshData
 ```
 
 # BaseRenderableSceneBuilder
+The process of transforming the scene description into the ready-for-rendering data starts with `BaseRenderableSceneBuilder` class. Its purpose is:
+— To merge all the geometry data into a single buffer;
+— To detect all cases where the same geometry is reused for several meshes (instancing);
+— To put all scene meshes in sorted order to require the least amount of pipeline switches during rendering;
+— To build the flat object data list and assign object data indices to all non-static and instanced meshes;
+— To build the flat material list and assign the material indices to each submesh;
+— To build the flat texture list and assign the texture indices to each material.
+
+The class stores some temporary variables it needs during the build process. First, of course it needs the reference to the scene to initialize:
+```cpp
+BaseRenderableScene* mSceneToBuild;
+```
+
+Next, since one of the jobs of the class is to merge object geometries into a single buffer, it stores the buffer data:
+```cpp
+std::vector<RenderableSceneVertex> mVertexBufferData;
+std::vector<RenderableSceneIndex>  mIndexBufferData;
+```
+
+The class also creates a temporary buffer for the material data and the list of the textures to be loaded:
+```cpp
+std::vector<RenderableSceneMaterial> mMaterialData;
+std::vector<std::wstring>            mTexturesToLoad;
+```
+
+Finally, it stores the initial object data to be uploaded, so objects are placed in the correct locations in the first frame:
+```cpp
+std::vector<SceneObjectLocation> mInitialStaticInstancedObjectData;
+std::vector<SceneObjectLocation> mInitialRigidObjectData;
+```
+
+The constructor of the class just takes the reference to the scene to build and saves it. After that no additional actions are needed and the `Build()` method can be called.
+
+## BaseRenderableSceneBuilder::Build
 To be continued...
