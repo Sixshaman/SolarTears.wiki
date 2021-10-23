@@ -223,13 +223,13 @@ renderableDescription.AddSubmesh("TestMesh", RenderableSceneSubmeshData
 ```
 
 # BaseRenderableSceneBuilder
-The process of transforming the scene description into the ready-for-rendering data starts with `BaseRenderableSceneBuilder` class. Its purpose is:
-— To merge all the geometry data into a single buffer;
-— To detect all cases where the same geometry is reused for several meshes (instancing);
-— To put all scene meshes in sorted order to require the least amount of pipeline switches during rendering;
-— To build the flat object data list and assign object data indices to all non-static and instanced meshes;
-— To build the flat material list and assign the material indices to each submesh;
-— To build the flat texture list and assign the texture indices to each material.
+The process of transforming the scene description into the ready-for-rendering data starts with `BaseRenderableSceneBuilder` class. Its purpose is:  
+— To merge all the geometry data into a single buffer;  
+— To detect all cases where the same geometry is reused for several meshes (instancing);  
+— To put all scene meshes in sorted order to require the least amount of pipeline switches during rendering;  
+— To build the flat object data list and assign object data indices to all non-static and instanced meshes;  
+— To build the flat material list and assign the material indices to each submesh;  
+— To build the flat texture list and assign the texture indices to each material.  
 
 The class stores some temporary variables it needs during the build process. First, of course it needs the reference to the scene to initialize:
 ```cpp
