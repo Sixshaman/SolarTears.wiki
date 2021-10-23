@@ -170,7 +170,7 @@ If they want a dynamic object, they also need to mark the mesh as non-static:
 void MarkMeshAsNonStatic(const std::string& name);
 ```
 
-An example of filling in the scene object:
+An example of filling in the renderable scene object:
 ```cpp
 DirectX::XMFLOAT3 objectPositions[] =
 {
@@ -221,3 +221,6 @@ renderableDescription.AddSubmesh("TestMesh", RenderableSceneSubmeshData
 	.MaterialName = "TestMaterial"
 });
 ```
+
+# BaseRenderableSceneBuilder
+To be continued...
