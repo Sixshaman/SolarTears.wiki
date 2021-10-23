@@ -96,7 +96,7 @@ The method itself does 4 things:
 Nothing less, nothing more.
 
 # RenderableSceneDescription
-The class `RenderableSceneDescription` is used to describe everything renderable in the scene. It binds together all renderable objects using assignable names. Each renderable object refers to assets, which is also done by the name.
+The class `RenderableSceneDescription` is used to describe everything renderable in the scene. It binds together all renderable objects using assignable names. Each renderable object refers to assets (also by name).
 
 The objects are meshes, which consist of multiple submeshes. Each submesh refers to a single geometry and a single material:
 ```cpp
@@ -121,7 +121,7 @@ enum class RenderableSceneMeshFlags: uint32_t
 };
 ```
 
-The geometry data is just a buffer of vertices and a buffer of triangle indices. This mimicks the most graphics API approach:
+The geometry data is just a buffer of vertices and a buffer of triangle indices. This mimics the most graphics API approach:
 ```cpp
 struct RenderableSceneGeometryData
 {
