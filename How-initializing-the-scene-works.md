@@ -2,7 +2,7 @@
 
 At the point of writing, the main renderable scene code was taking 641 lines. The code that initializes the scene was taking 1948 lines. It's too much for the code that only gets called once during startup and is not needed anymore after that. Another thing is that initialization needs temporary data to proceed (for example, intermediate buffers). For this reason, the scene initialization code is moved to separate *scene builder* classes.
 
-Each renderable scene class has a corresponding scene builder class. I.e. there's `BaseRenderableSceneBuilder` for `BaseRenderableScene`, `ModernRenderableSceneBuilder` for `ModernRenderableScene`, and two scene builders for API-specific scenes. Each scene class has its builder as `friend`. This allows for a good API design where only the builder can change the private data of the scene.
+Each renderable scene class has a corresponding scene builder class. I.e. there's `BaseRenderableSceneBuilder` for `BaseRenderableScene`, `ModernRenderableSceneBuilder` for `ModernRenderableScene`, and two scene builders for API-specific scenes. Each scene class has its builder as `friend`. This allows for only the builder to change the private data of the scene.
 
 The scene builder instance gets created when there's a need to (re)initialize the scene. It takes a reference to the scene being initialized, and after constructing its `Build()` method gets called. This method initializes everything in the scene. After that, the builder can be safely deleted with all its temporary data.
 
@@ -257,4 +257,56 @@ std::vector<SceneObjectLocation> mInitialRigidObjectData;
 The constructor of the class just takes the reference to the scene to build and saves it. After that no additional actions are needed and the `Build()` method can be called.
 
 ## BaseRenderableSceneBuilder::Build
+The process of building the scene is divided into eight major steps:
+1. Build the flat list of meshes sorted by the submesh geometry names;
+2. Detect the ranges in the flat mesh list with the same geometry name (they corresponding to the different instances of the same mesh);
+3. Sort the instance spans into three buckets: static non-instanced, static instanced, non-static;
+4. Fill in the mesh lists in `BaseRenderableScene`;
+5. Construct the merged vertex and index buffers and fill in the submeshes' `IndexCount`, `FirstIndex` and `VertexOffset` parameters;
+6. Construct the flat list of materials and fill in the submeshes' `MaterialIndex` parameters;
+7. Fill in the buffers of initial per-object data;
+8. Assign a `RenderableSceneObjectHandle` to each renderable scene object in scene description.
+
+The first step, building the list of meshes sorted by submesh geometries, is done in `BuildSortedMeshList()` function:
+```cpp
+//Step 1 of filling in scene data structures
+//Creates a list of meshes sorted by submesh geometry names
+void BuildSortedMeshList(const std::unordered_map<std::string, RenderableSceneMeshData>& descriptionMeshes, std::vector<NamedSceneMeshData>& outNamedSceneMeshes) const;
+```
+
+Where `NamedSceneMeshData` is just a mesh name + mesh info:
+```cpp
+struct NamedSceneMeshData
+{
+	std::string_view        MeshName;
+	RenderableSceneMeshData MeshData;
+};
+```
+
+This function just goes through all meshes in the scene description and puts them into the provided `outNamedSceneMeshes` vector. After adding a new mesh to the list, it sorts its `Submeshes` vector by the geometry name. This submesh-level ordering ensures the later correctness of the mesh-level ordering.
+
+After putting the meshes into the list, the function sorts the list, comparing the meshes lexicographically by their submesh geometries. One thing to note is static and non-static meshes. If these flags differ for two meshes, they are considered non-equal even if their geometries is equal. The sorting step handles it too.
+
+The second step of the `Build()` function is to detect instance spans. It's done in the function with the same name:
+```cpp
+//Step 2 of filling in scene data structures
+//Groups the mesh instances together 
+void DetectInstanceSpans(const std::vector<NamedSceneMeshData>& sceneMeshes, std::vector<std::span<const NamedSceneMeshData>>& outInstanceSpans) const;
+```
+
+Since `sceneMeshes` is sorted by geometry, meshes with the equal geometries are next to each other in the array. The function `DetectInstanceSpans()` detects such cases and creates an `std::span` of equal geometries for each one.
+
+The algorithm is pretty simple: put a marker at the start of the list, and remember the mesh under the marker. Then go through the list, comparing each mesh to the marked one. If the meshes differ, add the span from the marker to this point to the span list, and shift the marker to the current point. Repeat until the end of the list.
+
+The third step of the `Build()` function is to sort instance spans into 3 buckets: static non-instanced, static instanced and non-static. This is done in `SortInstanceSpans() function`:
+```cpp
+//Step 3 of filling in scene data structures
+//Sorts the instance spans as (static meshes, static instanced meshes, rigid meshes)
+void SortInstanceSpans(std::vector<std::span<const NamedSceneMeshData>>& inoutInstanceSpans);
+```
+
+If you check the function code, you'll see that it actually sorts instance spans into 4 buckets, because it makes a difference between non-static non-instanced and non-static instanced meshes. For now, it doesn't matter, because in other places of the program this difference is never considered.
+
+The algorithm is done with a counting sort. First, it counts the meshes of each type. After that, it allocates the buckets of appropriate size and goes through the array again to fill them in.
+
 To be continued...
