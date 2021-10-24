@@ -294,11 +294,11 @@ The second step of the `Build()` function is to detect instance spans. It's done
 void DetectInstanceSpans(const std::vector<NamedSceneMeshData>& sceneMeshes, std::vector<std::span<const NamedSceneMeshData>>& outInstanceSpans) const;
 ```
 
-Since `sceneMeshes` is sorted by geometry, meshes with the equal geometries are next to each other in the array. The function `DetectInstanceSpans()` detects such cases and creates an `std::span` of equal geometries for each one.
+Since `sceneMeshes` is sorted by geometry, meshes with the equal geometries are stored next to each other in the array. The function `DetectInstanceSpans()` detects such cases and creates an `std::span` of equal geometries for each one.
 
 The algorithm is pretty simple: put a marker at the start of the list, and remember the mesh under the marker. Then go through the list, comparing each mesh to the marked one. If the meshes differ, add the span from the marker to this point to the span list, and shift the marker to the current point. Repeat until the end of the list.
 
-The third step of the `Build()` function is to sort instance spans into 3 buckets: static non-instanced, static instanced and non-static. This is done in `SortInstanceSpans() function`:
+The third step of the `Build()` function is to sort obtained instance spans into 3 buckets: static non-instanced, static instanced and non-static. This is done in `SortInstanceSpans() function`:
 ```cpp
 //Step 3 of filling in scene data structures
 //Sorts the instance spans as (static meshes, static instanced meshes, rigid meshes)
@@ -307,6 +307,53 @@ void SortInstanceSpans(std::vector<std::span<const NamedSceneMeshData>>& inoutIn
 
 If you check the function code, you'll see that it actually sorts instance spans into 4 buckets, because it makes a difference between non-static non-instanced and non-static instanced meshes. For now, it doesn't matter, because in other places of the program this difference is never considered.
 
-The algorithm is done with a counting sort. First, it counts the meshes of each type. After that, it allocates the buckets of appropriate size and goes through the array again to fill them in.
+The sorting is done with a counting sort. First, it counts the meshes of each type. After that, it allocates the buckets of appropriate size and goes through the array again to fill them in.
+
+The fourth step of the `Build()` function is to initialize the scene mesh list. This is done in `FillMeshLists()` function. The sorting in the previous step ensures that scene mesh list will be sorted too:
+```cpp
+//Step 4 of filling in scene data structures
+//Allocates the memory for scene mesh and submesh data in the same order as sortedInstanceSpans
+void FillMeshLists(const std::vector<std::span<const NamedSceneMeshData>>& sortedInstanceSpans);
+```
+
+Besides the lists themselves, the function also initializes `BaseRenderableScene::mStaticMeshSpan`, `BaseRenderableScene::mStaticInstancedMeshSpan`, and `BaseRenderableScene::mRigidMeshSpan`. 
+
+Three situations are possible for each instance span:
+— An instance span of size == 1 with meshes marked as static means _static non-instanced_ mesh;
+— An instance span of size == N > 1 with meshes marked as static means _static instanced mesh_ with instance count = N;
+— An instance span of size == M with meshes marked as non-static means _non-static non-instanced_ mesh with instance count = N.
+
+First, the function chooses the current mesh span in the scene to edit (static, static instanced, non-static). Since `sortedInstanceSpans` is sorted in such a way that all static non-instanced meshes are in the beginning, `mStaticMeshSpan` gets chosen first. 
+
+Then it goes through all instance spans obtained in the previous step. If it finds an instance span with different type of mesh, it switches the scene mesh span to edit and resets the per-object data index. If the instance span is of the same type, the object data index gets incremented and a new mesh gets added to the scene mesh list. The current mesh span expands by 1.
+
+After going through all instance spans, we allocate the submesh arra (without initializing the contents). After this step, `BaseRenderableScene::mSceneMeshList` is fully initialized.
+
+Note that the size of `mSceneMeshList` is the same as the size of passed `sceneMeshInstanceSpans`. This allows us to obtain the mesh name for any mesh in the scene mesh list.
+
+The fifth step of the `Build()` function is to merge the submesh geometries into a single buffer and initialize the submesh geometry references. The function `AssignSubmeshGeometries()` does this:
+```cpp
+//Step 5 of filling in scene data structures
+//Loads vertex and index buffer data from geometries and initializes initial positional data
+//Pre-sorting all meshes by geometry in previous steps achieves coherence
+void AssignSubmeshGeometries(const std::unordered_map<std::string, RenderableSceneGeometryData>& descriptionGeometries, const std::vector<std::span<const NamedSceneMeshData>>& sceneMeshInstanceSpans, const std::unordered_map<std::string_view, SceneObjectLocation>& sceneMeshInitialLocations);
+```
+
+The function is split onto two parts — initializing static non-instanced geometry data and initializing the geometry data for all non-static meshes. Static non-instanced mesh locations are baked directly into geometry, and this is the best opportunity to do it.
+
+Since mesh spans are already initialized, we go directly thhrough them. During the static non-instanced pass, we go through `mStaticMeshSpan` and also bake the positional data into the geometry. To get it, we first obtain the mesh name from `sceneMeshInstanceSpans` (remember that ith instance span corresponds to ith element in `mSceneMeshes`). Next, we acquire the location from the `sceneMeshInitialLocations` table, which was passed long ago with scene description.
+
+For each mesh, we construct the transformation matrix corresponding to the obtained location. After that, we go through all the submeshes of the mesh. For each submesh, we go through all its vertices. Each vertex gets transformed with the matrix and added to `mVertexBufferData`. Similarly, each index of each submesh geometry gets added to `mIndexBufferData`. We also initialize the `IndexCount`, `FirstIndex`, and `VertexOffset` parameters of the submesh.
+
+Since each mesh in static non-instanced has one instance (by definition, duh), it means its geometry is unique. Moreover, each geometry gets augmented with different position data. There's no reason to check if the geometry was already added to the buffer for the mesh.
+
+For non-static or static instanced meshes the situation is different. For this reason, we create a table of geometry buffer ranges for each geometry name:
+```cpp
+std::unordered_map<std::string_view, GeometrySubmeshRange> geometryRanges;
+```
+
+Where `GeometrySubmeshRange` is just a triplet of (index count, first index, vertex offset). To initialize the submesh geometries, we go through the combined range of static instanced + non-static meshes. For each mesh, we go through all the submeshes as in static non-instanced pass.
+
+Here, we check if the submesh geometry was already added to `geometryRanges`. If it was, we just initialize the submesh's IndexCount`, `FirstIndex`, and `VertexOffset` parameters from the data already presented. If it wasn't, we add a new entry to `geometryRanges`.
 
 To be continued...
