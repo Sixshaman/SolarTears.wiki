@@ -138,19 +138,25 @@ struct PerObjectData
 `BaseRenderableScene` provides `PackObjectData` method to transform object location (position + scale + rotation quaternion) to per-object data (world matrix).
 
 
-Ignoring for now the difference between static instanced meshes and rigid meshes, assume that per-object data is stored continuously in GPU buffer. In the case of a single-instance mesh, `PerObjectDataIndex` is the index into this buffer (times the stride). In the case of multiple-instance mesh, however, `PerObjectDataIndex` is the index to the data for the *first* instance of the mesh. The data for other instances is stored continuously after it. In other words, `PerObjectDataIndex` + `InstanceCount` describe the *span* of object data entries in the GPU buffer. In the case of static non-instanced meshes, their `PerObjectDataIndex` is always -1 and never used.
+Now suppose we want to draw the multiple-instanced mesh. Each instance of the mesh has the same number of submeshes and same submesh geometries, but a different location and different submesh materials. We want to be able to refer to the object data for all mesh instances with a single `PerObjectDataIndex`, and to all different materials for a submesh with a single `MaterialIndex`.
 
-With all this information, the pseudocode to draw a mesh would be something like:
+Referring to the object data can be done with storing the data for multiple instances linearly and making `PerObjectDataIndex` refer to the data for the first instance only. The other data can be obtained by adding the instance index:
+
+
+With all this information, the pseudocode to draw a mesh instance by instance would be something like:
 ```cpp
 void DrawMesh(const SceneMesh& mesh)
 {
-    CopyObjectDataToInstancePerObjectBuffer(mObjectDatas.begin() + mesh.PerObjectDataIndex, mObjectDatas.begin() + mesh.PerObjectDataIndex + mesh.InstanceCount);
     for(uint32_t submeshIndex = mesh.FirstSubmeshIndex; submeshIndex < mesh.AfterLastSubmeshIndex; submeshIndex++)
     {
         const SceneSubmesh& submesh = mSceneSubmeshes[submeshIndex];
-        CopyMaterialDataToMaterialBuffer(mMaterials[submesh.MaterialIndex]);
-
-        DrawIndexedInstanced(mesh.InstanceCount, submesh.IndexCount, submesh.FirstIndex, submesh.VertexOffset);
+        for(uint32_t instanceIndex = 0; instanceIndex < mesh.InstanceCount; instanceIndex++)
+        {
+            CopyObjectDataToObjectBuffer(mObjectDatas[mesh.PerObjectDataIndex + instanceIndex]);
+            CopyMaterialDataToMaterialBuffer(mMaterials[submesh.MaterialIndex + instanceIndex]);
+    
+            DrawIndexedGeometry(submesh.IndexCount, submesh.FirstIndex, submesh.VertexOffset);
+        }
     }
 }
 ```
