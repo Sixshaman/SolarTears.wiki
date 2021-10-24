@@ -137,31 +137,15 @@ struct PerObjectData
 
 `BaseRenderableScene` provides `PackObjectData` method to transform object location (position + scale + rotation quaternion) to per-object data (world matrix).
 
+**Mesh instances and buffer data**  
+Suppose we want to draw a multiple-instanced mesh. Each instance of the mesh has the same number of submeshes and same submesh geometries, but a different location and different submesh materials. We want to be able to refer to the object data for all mesh instances with a single `PerObjectDataIndex`, and to all different materials for a submesh with a single `MaterialIndex`.
 
-Now suppose we want to draw the multiple-instanced mesh. Each instance of the mesh has the same number of submeshes and same submesh geometries, but a different location and different submesh materials. We want to be able to refer to the object data for all mesh instances with a single `PerObjectDataIndex`, and to all different materials for a submesh with a single `MaterialIndex`.
+Referring to the object data is done with storing the data for multiple instances linearly and making `PerObjectDataIndex` refer to the data for the first instance only. The other data can be obtained by adding the instance index:
+![изображение](https://user-images.githubusercontent.com/8112274/138609643-7f56ec4e-5f25-491c-af7a-cacbe0fec546.png)
 
-Referring to the object data can be done with storing the data for multiple instances linearly and making `PerObjectDataIndex` refer to the data for the first instance only. The other data can be obtained by adding the instance index:
+The materials are a bit more tricky to handle. The materials are stored per-instance, and the drawing is done per-submesh. I.e. first we draw all instances of submesh #0, then all instances of submesh #1, then all instances of submesh #2, and so on. This means that to access the materials by instance id, each submesh instance should have its own material. For this reason, SolarTears duplicates all materials for multiple-instance meshes.
 
-
-With all this information, the pseudocode to draw a mesh instance by instance would be something like:
-```cpp
-void DrawMesh(const SceneMesh& mesh)
-{
-    for(uint32_t submeshIndex = mesh.FirstSubmeshIndex; submeshIndex < mesh.AfterLastSubmeshIndex; submeshIndex++)
-    {
-        const SceneSubmesh& submesh = mSceneSubmeshes[submeshIndex];
-        for(uint32_t instanceIndex = 0; instanceIndex < mesh.InstanceCount; instanceIndex++)
-        {
-            CopyObjectDataToObjectBuffer(mObjectDatas[mesh.PerObjectDataIndex + instanceIndex]);
-            CopyMaterialDataToMaterialBuffer(mMaterials[submesh.MaterialIndex + instanceIndex]);
-    
-            DrawIndexedGeometry(submesh.IndexCount, submesh.FirstIndex, submesh.VertexOffset);
-        }
-    }
-}
-```
-
-The difference between buffers for static instanced meshes and rigid meshes can either be solved using the GPU descriptors instead of direct buffer addresses, or calculate different buffer initial offset depending on the type of the mesh.
+The difference between the buffer for static instanced meshes and the buffer for rigid meshes can either be solved using the GPU descriptors instead of direct buffer addresses, or calculate different buffer initial offset depending on the type of the mesh.
 
 
 Besides per-object data, per-frame data is also defined. It consists of combined view-projection matrix:
