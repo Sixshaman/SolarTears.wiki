@@ -354,6 +354,13 @@ std::unordered_map<std::string_view, GeometrySubmeshRange> geometryRanges;
 
 Where `GeometrySubmeshRange` is just a triplet of (index count, first index, vertex offset). To initialize the submesh geometries, we go through the combined range of static instanced + non-static meshes. For each mesh, we go through all the submeshes as in static non-instanced pass.
 
-Here, we check if the submesh geometry was already added to `geometryRanges`. If it was, we just initialize the submesh's IndexCount`, `FirstIndex`, and `VertexOffset` parameters from the data already presented. If it wasn't, we add a new entry to `geometryRanges`.
+Here, we check if the submesh geometry was already added to `geometryRanges`. If it was, we just initialize the submesh's IndexCount`, `FirstIndex`, and `VertexOffset` parameters from the data already presented. If it wasn't, we add a new entry to `geometryRanges`, and initialize the submesh geometry parameters.
+
+The sixth step of `Build()` is building the materials list and assigning the material indices to the submeshes. The function responsible for it is `AssignSubmeshMaterials()`:
+```cpp
+//Step 6 of filling in scene data structures
+//Initializes materials for scene submeshes
+void AssignSubmeshMaterials(const std::unordered_map<std::string, RenderableSceneMaterialData>& descriptionMaterials, const std::vector<std::span<const NamedSceneMeshData>>& meshInstanceSpans);
+```
 
 To be continued...
