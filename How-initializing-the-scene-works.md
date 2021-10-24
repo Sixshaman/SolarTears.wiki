@@ -363,4 +363,12 @@ The sixth step of `Build()` is building the materials list and assigning the mat
 void AssignSubmeshMaterials(const std::unordered_map<std::string, RenderableSceneMaterialData>& descriptionMaterials, const std::vector<std::span<const NamedSceneMeshData>>& meshInstanceSpans);
 ```
 
+The function creates the list of materials and the list of textures. For the single-instance meshes, we can reuse the materials. I.e. if two submeshes refer to the same material, we can store one copy of the material and set the same `MaterialIndex` for these two submeshes. Unfortunately, we can't do it for multiple-instance meshes, because the material for the instance is accessed with `MaterialIndex + InstanceId`. In other words, if a mesh has N instances, all of its submeshes should have N materials. For this reason, we always create new entries in the materials buffer for multiple-instance meshes.
+
+First, it allocates two hash tables to reuse single-instance materials and to reuse the textures (no texture has to be loaded twice).
+
+Second, it goes through all meshes in the scene. For each mesh, it goes through all its submeshes. For each submesh, it goes through all the mesh instances. It's important to go through all the instances for each submesh and not the other way around, because of the way instance materials are stored. 
+
+For each instance, we check if the material is already loaded (the material record is in material hash table). If it is, we can reuse the same material index (for single-instance mesh) or duplicate the material data (for multiple-instance mesh). If it's not loaded, we add a new record to the table and a new material to the buffer. For the newly added material, we also check if the textures it references aren't already recorded. If they are not, we add them to the texture hash table.
+
 To be continued...
