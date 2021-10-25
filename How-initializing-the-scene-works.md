@@ -391,5 +391,7 @@ Remember that `RenderableSceneObjectHandle` [consists](https://github.com/Sixsha
 
 The function goes through all meshes. For each mesh, it goes through all its instances. For each instance, it constructs a `RenderableSceneObjectHandle` from object type (static or non-static) and the combination of `PerObjectDataIndex` and instance index.
 
+After all of that, `Bake()` function gets called, which sends us into `ModernRenderableSceneBuilder`.
+
 # ModernRenderableSceneBuilder
 To be continued...
