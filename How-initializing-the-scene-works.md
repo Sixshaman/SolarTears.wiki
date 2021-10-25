@@ -450,7 +450,7 @@ void InitializeBufferCreationData();
 
 This function initializes the creation information for vertex buffer, index buffer, static constant buffer and dynamic constant buffer. It also initializes the necessary offsets and sizes to the data of these buffers. The infos are initialized separately with `CreateVertexBufferInfo()`, `CreateIndexBufferInfo()`, `CreateStaticConstantBufferInfo()`, and `CreateDynamicConstantBufferInfo()` functions, respectively.
 
-Another thing that is done in the function is preparing static constant data to upload (static object locations and materials). The data is placed in `mStaticConstantData` with respect to the necessary alignment.
+Another thing that is done in the function is preparing static constant data to upload (static object locations and materials). The data is placed in `mStaticConstantData` with respect to the necessary alignment. It's taken from `mInitialStaticInstancedObjectData`, which was initialized during `BaseRenderableSceneBuilder::Build()`.
 
 The second step loads the textures from files and initializes the infos to create textures. This is done in `InitializeTextureCreationData()` function:
 ```cpp
@@ -460,4 +460,39 @@ void InitializeTextureCreationData();
 
 This function calls `AllocateTextureMetadataArrays()` to tell the API-specific scene how many textures should be created. After that, it loads the texture from each filename in `mTexturesToLoad` with `LoadTextureFromFile()` function. This function loads the texture data into a buffer and places it at correct alignments. The data loaded is placed in `mTextureData` buffer.
 
+The third step finally finishes texture and buffer creation. It's done in `FinalizeBuffersAndTexturesCreation()` function:
+```cpp
+//Create and allocate buffers and textures
+void FinalizeBuffersAndTexturesCreation();
+```
+
+There are only two lines in the function. One calls `FinishBufferCreation()`, which inititializes the buffers, and another calls `FinishTextureCreation()`, which initializes the textures. These functions are vastly different in two major APIs, so they were left virtual.
+
+The fourth step is responsible for creating the intermediate buffer and filling it in, which happens inside `UploadIntermediateData()` function:
+```cpp
+//Upload the static data to the intermediate buffer
+void UploadIntermediateData();
+```
+
+First it calls `CreateIntermediateBuffer()` to create the buffer itself. This is an API-specific function. Second, it calculates the total size of different data to put in the buffer — vertices, indices, static constant data, and textures. Then it maps the buffer with API-specific `MapIntermediateBuffer()` function, copies the data into appropriate offsets, and unmaps the buffer with `UnmapIntermediateBuffer()` API-specific function.
+
+The fifth step is copying the data to dynamic buffers. This is done in `InitializeDynamicConstantData()` function:
+```cpp
+//Upload the dynamic data to CPU-visible buffer
+void InitializeDynamicConstantData();
+```
+
+First if calls API-specific `MapDynamicConstantBuffer()` function and stores the returned mapped pointer in `ModernRenderableScene::mSceneConstantDataBufferPointer`. This pointer is gonna be mapped persistently and never change.
+
+After that it initializes everything needed for object update algorithm. I.e. it allocates the storage for all helper buffers for data updating and puts the terminating {-1, -1} to the end of `mPrevFrameRigidMeshUpdates`. Finally, it gathers all initial object data from `mInitialRigidObjectData` and calls `UpdateRigidSceneObjects()` to send it to the correct locations in memory.
+
+The final step of scene baking is sending the upload commands to the GPU. This is done in `HandleUploadCommands()` function:
+```cpp
+//Send the upload commands to GPU and wait
+void HandleUploadCommands();
+```
+
+This function writes the necessary upload commands to the command buffers, submits them to GPU queue and waits for them to proceed. The three corresponding API-specific functions for that are `WriteInitializationCommands()`, `SubmitInitializationCommands()` and `WaitForInitializationCommands()`.
+
+# API-specific scene builders
 To be continued...
