@@ -428,4 +428,36 @@ uint64_t mIntermediateBufferStaticConstantDataOffset;
 uint64_t mIntermediateBufferTextureDataOffset;
 ```
 
+The class also stores the size of the intermediate buffer, which is calculated during the build:
+```cpp
+size_t mIntermediateBufferSize;
+```
+
+## Baking the scene
+_Baking_ is the process of sending data to GPU. This is done in `ModernRenderableSceneBuilder::Bake()` function. It consists of major steps:
+1. Fill the buffer data and initialize the API-specific data to create buffers;
+2. Load the texture data and initialize the API-specific data to create textures;
+3. Finalize the creation of buffers and textures;
+4. Upload the static data to the intermediate buffer;
+5. Upload the initial dynamic data to the CPU-visible memory;
+6. Send the intitialization commands to GPU.
+
+The first step initializes the API-specific infos to create the buffers. This is done in `InitializeBufferCreationData()` function:
+```cpp
+//Initialize the buffer data and API-specific info to create buffers
+void InitializeBufferCreationData();
+```
+
+This function initializes the creation information for vertex buffer, index buffer, static constant buffer and dynamic constant buffer. It also initializes the necessary offsets and sizes to the data of these buffers. The infos are initialized separately with `CreateVertexBufferInfo()`, `CreateIndexBufferInfo()`, `CreateStaticConstantBufferInfo()`, and `CreateDynamicConstantBufferInfo()` functions, respectively.
+
+Another thing that is done in the function is preparing static constant data to upload (static object locations and materials). The data is placed in `mStaticConstantData` with respect to the necessary alignment.
+
+The second step loads the textures from files and initializes the infos to create textures. This is done in `InitializeTextureCreationData()` function:
+```cpp
+//Initialize the texture data and API-specific info to create textures
+void InitializeTextureCreationData();
+```
+
+This function calls `AllocateTextureMetadataArrays()` to tell the API-specific scene how many textures should be created. After that, it loads the texture from each filename in `mTexturesToLoad` with `LoadTextureFromFile()` function. This function loads the texture data into a buffer and places it at correct alignments. The data loaded is placed in `mTextureData` buffer.
+
 To be continued...
