@@ -394,4 +394,38 @@ The function goes through all meshes. For each mesh, it goes through all its ins
 After all of that, `Bake()` function gets called, which sends us into `ModernRenderableSceneBuilder`.
 
 # ModernRenderableSceneBuilder
+The class `ModernRenderableSceneBuilder` initializes common scene rendering data for modern APIs. Most of its functions are virtual, because they have to work with different data types for Vulkan and D3D12. However, the order of initializing is the same for both API, and the main `Bake()` function is non-virtual.
+
+The class stores the pointer to `ModernRenderableScene`:
+```cpp
+ModernRenderableScene* mModernSceneToBuild;
+```
+
+A part of the scene building process is loading the textures from files to memory. Another part is initializing the static object data buffers. The class stores the temporary buffers for this data:
+```cpp
+std::vector<std::byte> mTextureData;
+std::vector<std::byte> mStaticConstantData;
+```
+
+The textures in D3D12 and images in Vulkan have specific alignment requirements. For this reason, `ModernRenderableSceneBuilder` also stores the texture alignment:
+```cpp
+size_t mTexturePlacementAlignment;
+```
+
+During the build the vertex data, index data, and static constant data is uploaded to buffers residing in the same GPU-local memory. The dynamic constant data is uploaded to a different buffer. The offsets to place these buffers into corresponding memory are stored in `ModernRenderableSceneBuilder` too:
+```cpp
+uint64_t mVertexBufferGpuMemoryOffset;
+uint64_t mIndexBufferGpuMemoryOffset;
+uint64_t mStaticConstantBufferGpuMemoryOffset;
+uint64_t mDynamicConstantBufferGpuMemoryOffset;
+```
+
+Vulkan and D3D12 both require sending the data to GPU-local memory through an intermediate buffer. Both Vulkan and D3D12 scene builders create a single intermediate buffer for all the data to upload. The offsets to the different data parts from the start of the intermediate buffer are stored in `ModernRenderableSceneBuilder`:
+```cpp
+uint64_t mIntermediateBufferVertexDataOffset;
+uint64_t mIntermediateBufferIndexDataOffset;
+uint64_t mIntermediateBufferStaticConstantDataOffset;
+uint64_t mIntermediateBufferTextureDataOffset;
+```
+
 To be continued...
