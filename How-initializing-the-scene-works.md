@@ -596,4 +596,21 @@ The function `CreateIntermediateBuffer()` creates this buffer and allocates the 
 A different function is `MapDynamicConstantBuffer()`. This function maps the dynamic uniform data buffer to RAM. Unlike the intermediate buffer case, there's no unmapping counterpart, because this buffer is mapped persistently.
 
 ## API-specific initialization command submitting
-To be continued...
+The final step in both scene builders is to send the commands to GPU to finish the resource initialization.
+
+The first function called is `WriteInitializationCommands()`, which records the initialization commands into a command list. In D3D12, these commands are copying the data from the intermediate buffer to textures, copying the data from the intermediate buffer to scene buffers, and putting the textures and buffers into the correct state with barriers. In Vulkan, there's also one additional step in the beginning — putting the textures into the TRANSFER_DST image layout. It's necessary because the initial layout for textures in Vulkan must be UNDEFINED.
+
+The second function, `SubmitInitializationCommands()`, calls `ExecuteCommandLists()` in D3D12 and `vkQueueSubmit` in Vulkan.
+
+The third function, `WaitForInitializationCommands()`, waits for the sent commands to finish.
+
+After that the scene is fully initialized.
+
+# Scene creating
+With all the internal details covered, we can talk about the scene initialization itself.
+
+The main scene initialization happens inside `Engine::CreateScene()`. Here we reset the `Scene` object, and create and fill the scene description. Then we initialize the renderable scene subsystem by calling `Renderer::InitScene()` and passing the renderable scene description to it. After that, we call `SceneDescription::BuildScene()`.
+
+The `Renderer::InitScene()` method creates the corresponding scene builder, builds the internal `Renderer`'s scene, and returns the reference to it. 
+
+If you look at the code of `Renderer::InitScene()` for both Vulkan and D3D12, you'll see one more step after `RenderableSceneBuilder::Build()`, which is initializing the descriptors of the scene objects. The whole descriptor creation process is explained in another page.
