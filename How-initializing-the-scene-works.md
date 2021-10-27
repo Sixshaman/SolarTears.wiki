@@ -1,22 +1,22 @@
 # Scene builders and scene descriptions
 
-At the point of writing, the main renderable scene code was taking 641 lines. The code that initializes the scene was taking 1948 lines. It's too much for the code that only gets called once during startup and is not needed anymore after that. Another thing is that initialization needs temporary data to proceed (for example, intermediate buffers). For this reason, the scene initialization code is moved to separate *scene builder* classes.
+At the point of writing, the main renderable scene code was taking 641 lines. The code that initializes the scene was taking three times more. It's too much for the code that gets called once during startup and isn't needed after that. The initialization process also needs temporary data (for example, intermediate buffers). For this reason, the scene initialization code is moved to separate *scene builder* classes.
 
-Each renderable scene class has a corresponding scene builder class. I.e. there's `BaseRenderableSceneBuilder` for `BaseRenderableScene`, `ModernRenderableSceneBuilder` for `ModernRenderableScene`, and two scene builders for API-specific scenes. Each scene class has its builder as `friend`. This allows for only the builder to change the private data of the scene.
+Each renderable scene class has a corresponding scene builder class. I.e. there's `BaseRenderableSceneBuilder` for `BaseRenderableScene`, `ModernRenderableSceneBuilder` for `ModernRenderableScene`, and two scene builders for API-specific scenes. Each scene class has its builder as `friend`. This only allows the builder to change the private data of the scene, without exposing any get/set APIs to other classes.
 
-The scene builder instance gets created when there's a need to (re)initialize the scene. It takes a reference to the scene being initialized, and after constructing its `Build()` method gets called. This method initializes everything in the scene. After that, the builder can be safely deleted with all its temporary data.
+The programmer creates the scene builder when there's a need to (re)initialize the scene. The class takes a reference to the scene being initialized, and provides a `Build()` method. This method initializes everything in the scene. After that, the builder can be safely deleted with all its temporary data.
 
 
-A different pattern to mention is *scene description*. It's a declarative description of a scene, with information about the objects, geometries, materials, and how everything is connected together, without any logic code.
+A different pattern is *scene description*. It's a declarative description of a scene, with information about the objects, geometries, materials, and how everything is connected together, without any logic code.
 
 To initialize the scene, the programmer writes the scene description, creates a `SceneBuilder` class and passes the description to it. Then the programmer calls the `Build()` method.
 
 
 # Core scene description + builder
 
-In the very beginning of initializing the scene the `SceneDescription` class stands. Despite the name, it's both a description and a builder — it contains the method `BuildScene()` that initializes the `Scene` class. The reason is that core scene initialization code is short and there's not much need to store it in a separate class. 
+The `SceneDescription` class stands in the very beginning of initializing the scene. Despite the name, it satisfies both a description and a builder patterns — it contains the method `BuildScene()` that initializes the `Scene` class. The reason is that core scene initialization code is short and there's not much need to store it in a separate class. 
 
-The `SceneDescription` class maintains the list of objects to fill the scene with. It also contains the info on special scene objects (camera) and descriptions for scene subsystems (renderable scene, physically simulated scene, etc.).
+The `SceneDescription` class maintains the list of objects to fill the scene with. It also stores the data for special scene objects (camera) and descriptions for scene subsystems (renderable scene, physically simulated scene, etc.).
 
 The list of objects in the description is just a simple array:
 ```cpp
@@ -24,15 +24,7 @@ The list of objects in the description is just a simple array:
 std::vector<SceneDescriptionObject> mSceneObjects;
 ```
 
-Where `SceneDescriptionObject` contains all the info the scene object might need — id, location, and references to the components maintained by scene subsystems (renderable mesh, animation skeleton, etc). The id is assigned in the constructor and never changed, while the location can be set with the `SetLocation()` method:
-```cpp
-//SceneDescriptionObject.cpp
-
-void SceneDescriptionObject::SetLocation(const SceneObjectLocation& location)
-{
-	mLocation = location;
-}
-```
+Where `SceneDescriptionObject` contains all the info the scene object might need — id, location, and references to the components maintained by scene subsystems (renderable mesh, animation skeleton, etc). The id is assigned in the constructor and never changed, and the location is set with the `SetLocation()` method.
 
 `SceneDescriptionObject` refers to the attached mesh (and potentially all other components) by the mesh name:
 ```cpp
@@ -46,8 +38,9 @@ const std::string& GetMeshComponentName() const;
 void SetMeshComponentName(const std::string& meshComponentName);
 ```
 
-The mesh name gets stripped during the scene build. However, it's the only way to attach meshes to scene objects when describing the scene.
+The mesh name gets stripped during the scene build.
 
+## Special scene objects
 Returning to `SceneDescription`, I mentioned special scene object infos. For now the only special object is the camera:
 ```cpp
 //SceneDescription.hpp
@@ -56,21 +49,23 @@ Returning to `SceneDescription`, I mentioned special scene object infos. For now
 SceneCameraComponent mSceneCameraComponent;
 ```
 
-Where `SceneCameraComponent` is defined just as FOV + aspect ratio. The scene object for the camera always gets created with the description, and there's no other way to create it. In other words, every scene description contains a single camera scene object.
+Where `SceneCameraComponent` is defined as FOV + aspect ratio. Every scene description contains exactly one camera scene object, and creating the new scene description automatically creates it. The scene camera component is the additional data for this object.
 
+## Creating and changing scene objects
 `SceneDescriptionObjects` can't be manually added to the scene description. Instead, `CreateEmptySceneObject()` method should be used:
 ```cpp
 SceneDescriptionObject& CreateEmptySceneObject();
 ```
 
-This method creates a new object with unique id and adds it to the scene description object list. 
+This method creates a new object with unique id and adds it to the scene description object list. It returns a reference to the newly created object.
 
-To obtain the camera scene object (to set its location or attach a mesh to it), call `SceneDescription::GetCameraSceneObject()`:
+To obtain the camera scene object (to set its location or attach a mesh to it), call `GetCameraSceneObject()`:
 ```cpp
 SceneDescriptionObject& GetCameraSceneObject();
 ```
 
-Finally, `SceneDescription` also stores subsystem descriptions together with methods to fill them in:
+## Changing scene subsystems
+`SceneDescription` also stores subsystem descriptions and methods that return an editable reference to them:
 ```cpp
 //Scene subsystem descriptions
 RenderableSceneDescription mRenderableComponentDescription;
@@ -85,11 +80,11 @@ As I said earlier, `SceneDescription` class is also a builder. This means it has
 void BuildScene(Scene* scene, BaseRenderableScene* renderableComponent, const std::unordered_map<std::string_view, RenderableSceneObjectHandle>& meshHandles);
 ```
 
-Here, `scene` is the scene to be built, `renderableComponent` is the renderable scene subsystem (already built), and `meshHandles` is a map "Mesh name -> renderable scene handle". This handle is the opaque reference to the scene object, and it's explained [explained](https://github.com/Sixshaman/SolarTears/wiki/How-the-scene-works#renderablesceneobjecthandle) in "How the scene works" page.
+Here, `scene` is the scene to be built, `renderableComponent` is the renderable scene subsystem that has to be already initialized, and `meshHandles` is a map "Mesh name -> renderable scene handle". This handle is the opaque reference to the scene object, and it's [explained](https://github.com/Sixshaman/SolarTears/wiki/How-the-scene-works#renderablesceneobjecthandle) in the "How the scene works" page.
 
 The method itself does 4 things:
 1. It fills the `Scene::mSceneObjects` vector, assigning `RenderableHandle` for objects with attached meshes;
-2. It initializes the `Scene::mCurrFrameRenderableUpdates` vector for non-static scene objects, to make it possible to update them;
+2. It initializes the `Scene::mCurrFrameRenderableUpdates` vector for non-static scene objects, preparing to update them;
 3. It sets the camera parameters from `mSceneCameraComponent` data;
 4. It assigns scene subsystem components (`Scene::mRenderableComponentRef` gets assigned to `renderableComponent`, etc).
 
