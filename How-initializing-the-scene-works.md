@@ -580,5 +580,20 @@ Both in D3D12 and Vulkan, `FinishBufferCreation()` allocates the memory for scen
 
 With textures in `FinishTextureCreation()`, it's kinda the opposite. D3D12 only creates the texture objects. Vulkan binds the texture objects to memory, and also creates a `VkImageView` for each texture.
 
-## API-specific buffer mapping
+## API-specific mappable buffer handling
+The builders for both APIs store the intermediate buffer object to upload the data to GPU. D3D12 creates the buffer as a commited resource, and Vulkan also stores the memory object for the intermediate buffer:
+```cpp
+//D3D12::RenderableSceneBuilder
+wil::com_ptr_nothrow<ID3D12Resource> mIntermediateBuffer;
+
+//Vulkan::RenderableSceneBuilder
+VkBuffer       mIntermediateBuffer;
+VkDeviceMemory mIntermediateBufferMemory;
+```
+
+The function `CreateIntermediateBuffer()` creates this buffer and allocates the memory for it. The function `MapIntermediateBuffer()` maps the whole buffer contents to RAM and returns the pointer to the mapped memory. The function `UnmapIntermediateBuffer()` unmaps the buffer contents.
+
+A different function is `MapDynamicConstantBuffer()`. This function maps the dynamic uniform data buffer to RAM. Unlike the intermediate buffer case, there's no unmapping counterpart, because this buffer is mapped persistently.
+
+## API-specific initialization command submitting
 To be continued...
