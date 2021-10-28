@@ -41,7 +41,7 @@ void SetMeshComponentName(const std::string& meshComponentName);
 The mesh name gets stripped during the scene build.
 
 ## Special scene objects
-Returning to `SceneDescription`, I mentioned special scene object infos. For now the only special object is the camera:
+Returning to `SceneDescription`, I mentioned special scene objects. For now the only special object is the camera:
 ```cpp
 //SceneDescription.hpp
 
@@ -91,9 +91,9 @@ The method itself does 4 things:
 Nothing less, nothing more.
 
 # RenderableSceneDescription
-The class `RenderableSceneDescription` is used to describe everything renderable in the scene. It binds together all renderable objects using assignable names. Each renderable object refers to assets (also by name).
+The class `RenderableSceneDescription` describes everything renderable in the scene. It binds together all renderable objects with assignable names. Each renderable object refers to one or multiple assets, also by name.
 
-The objects are meshes, which consist of multiple submeshes. Each submesh refers to a single geometry and a single material:
+The main objects are meshes, which consist of multiple submeshes. Each submesh refers to a single geometry and a single material:
 ```cpp
 struct RenderableSceneSubmeshData
 {
@@ -134,7 +134,8 @@ struct RenderableSceneMaterialData
 };
 ```
 
-The `RenderableSceneMesh` just stores the hash tables of all the structs above:
+## Renderable scene object storage
+`RenderableSceneDescription` stores the hash tables of all the structs above:
 ```cpp
 std::unordered_map<std::string, RenderableSceneMeshData> mSceneMeshes;
 
@@ -142,20 +143,20 @@ std::unordered_map<std::string, RenderableSceneGeometryData> mSceneGeometries;
 std::unordered_map<std::string, RenderableSceneMaterialData> mSceneMaterials;
 ```
 
-The keys to these hash tables are mesh names, geometry names, and material names, respectively. No surprises here.
+These hash tables map mesh names to meshes, geometry names to geometries and material names to materials. No surprises here.
 
-Adding the new object to the description is done from bottom to top. First, the programmer needs to fill in the material and geometry descriptions and add them into the `RenderableSceneDescription` instance with the corresponding methods:
+To add a new object to the description, the programmer needs to create an empty mesh in the scene description using an `AddMesh()` method:
+```cpp
+void AddMesh(const std::string& name);
+```
+
+Then for each submesh, the programmer needs to initialize a material and a geometry, and add them to the `RenderableSceneDescription` using the corresponding methods:
 ```cpp
 void AddMaterial(const std::string& name, RenderableSceneMaterialData&& material);
 void AddGeometry(const std::string& name, RenderableSceneGeometryData&& geometry);
 ```
 
-Second, they add an empty mesh to the scene description with another method:
-```cpp
-void AddMesh(const std::string& name);
-```
-
-Third, they create all required submeshes and add them to this mesh directly:
+Finally, they create all required submeshes and add them to the mesh they created:
 ```cpp
 void AddSubmesh(const std::string& meshName, RenderableSceneSubmeshData&& submesh);
 ```
@@ -165,7 +166,7 @@ If they want a dynamic object, they also need to mark the mesh as non-static:
 void MarkMeshAsNonStatic(const std::string& name);
 ```
 
-An example of filling in the renderable scene object:
+An example of adding a scene object to the renderable scene description:
 ```cpp
 DirectX::XMFLOAT3 objectPositions[] =
 {
@@ -208,8 +209,15 @@ meshGeometry.Indices =
 	0, 2, 3
 };
 
-renderableDescription.AddGeometry("Square", std::move(meshGeometry));
+RenderableSceneMaterialData material;
+material.TextureFilename = L"Test1.dds";
+
+
 renderableDescription.AddMesh("TestMesh");
+
+renderableDescription.AddGeometry("Square", std::move(meshGeometry));
+renderableDescription.AddMaterial("TestMaterial", std::move(meshMaterial));
+
 renderableDescription.AddSubmesh("TestMesh", RenderableSceneSubmeshData
 {
 	.GeometryName = "Square",
@@ -243,7 +251,7 @@ std::vector<RenderableSceneMaterial> mMaterialData;
 std::vector<std::wstring>            mTexturesToLoad;
 ```
 
-Finally, it stores the initial object data to be uploaded, so objects are placed in the correct locations in the first frame:
+Finally, it stores the initial object data to be uploaded:
 ```cpp
 std::vector<SceneObjectLocation> mInitialStaticInstancedObjectData;
 std::vector<SceneObjectLocation> mInitialRigidObjectData;
@@ -252,16 +260,17 @@ std::vector<SceneObjectLocation> mInitialRigidObjectData;
 The constructor of the class just takes the reference to the scene to build and saves it. After that no additional actions are needed and the `Build()` method can be called.
 
 ## BaseRenderableSceneBuilder::Build
-The process of building the base scene is divided into eight major steps:
-1. Build the flat list of meshes sorted by the submesh geometry names;
-2. Detect the ranges in the flat mesh list with the same geometry name (they corresponding to the different instances of the same mesh);
-3. Sort the instance spans into three buckets: static non-instanced, static instanced, non-static;
-4. Fill in the mesh lists in `BaseRenderableScene`;
-5. Construct the merged vertex and index buffers and fill in the submeshes' `IndexCount`, `FirstIndex` and `VertexOffset` parameters;
-6. Construct the flat list of materials and fill in the submeshes' `MaterialIndex` parameters;
-7. Fill in the buffers of initial per-object data;
-8. Assign a `RenderableSceneObjectHandle` to each renderable scene object in scene description.
+The process of building the base renderable scene is divided into eight major steps:
+1. Build the flat list of meshes sorted by submesh geometry names;
+2. Detect the mesh ranges with the same geometry names, which describe multiple instances of the same mesh;
+3. Sort the instance ranges into three buckets: static non-instanced, static instanced, non-static;
+4. Initialize the mesh lists in `mSceneToBuild` with the sorted data;
+5. Construct the merged vertex and index buffers and initialize submesh geometry ranges;
+6. Construct the flat list of materials and initialize submesh materials;
+7. Initialize the buffers of initial per-object data;
+8. Assign a `RenderableSceneObjectHandle` to each renderable scene object in core scene description.
 
+## Building the list of meshes
 The first step, building the list of meshes sorted by submesh geometries, is done in `BuildSortedMeshList()` function:
 ```cpp
 //Step 1 of filling in scene data structures
@@ -278,7 +287,7 @@ struct NamedSceneMeshData
 };
 ```
 
-This function just goes through all meshes in the scene description and puts them into the provided `outNamedSceneMeshes` vector. After adding a new mesh to the list, it sorts its `Submeshes` vector by the geometry name. This submesh-level ordering ensures the later correctness of the mesh-level ordering.
+This function goes through all the meshes in the scene description and puts them into the provided `outNamedSceneMeshes` vector. After adding a new mesh to the list, it sorts its `Submeshes` vector by the geometry name. This submesh-level ordering ensures the later correctness of the mesh-level ordering.
 
 After putting the meshes into the list, the function sorts the list, comparing the meshes lexicographically by their submesh geometries. Note that a static and a non-static mesh are considered non-equal even if their geometries is equal. The sorting handles it too.
 
