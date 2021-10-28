@@ -407,14 +407,14 @@ The function goes through all meshes in the scene. For each mesh, it goes throug
 
 
 # ModernRenderableSceneBuilder
-The class `ModernRenderableSceneBuilder` initializes common scene rendering data for modern APIs. Most of its functions are virtual, because they have to work with different data types for Vulkan and D3D12. However, the order of initializing is the same for both API, and the main `Bake()` function is non-virtual.
+The class `ModernRenderableSceneBuilder` initializes common scene rendering data for modern APIs. Most of its functions are virtual, because they the initialization works differently in Vulkan and D3D12. However, the order of initialization is generally the same for both API, and the main `Bake()` function is non-virtual.
 
 The class stores the pointer to `ModernRenderableScene`:
 ```cpp
 ModernRenderableScene* mModernSceneToBuild;
 ```
 
-A part of the scene building process is loading the textures from files to memory. Another part is initializing the static object data buffers. The class stores the temporary buffers for this data:
+A part of the scene building process is loading the textures from files to memory. Another part is initializing the static object data buffers. `ModernRenderableSceneBuilder` stores the temporary buffers for this data:
 ```cpp
 std::vector<std::byte> mTextureData;
 std::vector<std::byte> mStaticConstantData;
@@ -447,33 +447,36 @@ size_t mIntermediateBufferSize;
 ```
 
 ## Baking the scene
-_Baking_ is the process of sending data to GPU. This is done in `ModernRenderableSceneBuilder::Bake()` function. It consists of major steps:
-1. Fill the buffer data and initialize the API-specific data to create buffers;
-2. Load the texture data and initialize the API-specific data to create textures;
-3. Finalize the creation of buffers and textures;
+_Baking_ is the process of initializing the data on the GPU side. This is done in `ModernRenderableSceneBuilder::Bake()` function. It consists of six major steps:
+1. Prepare the info to create buffers;
+2. Prepare the info to create textures;
+3. Initialize the buffers and textures;
 4. Upload the static data to the intermediate buffer;
 5. Upload the initial dynamic data to the CPU-visible memory;
 6. Send the intitialization commands to GPU.
 
-The first step initializes the API-specific infos to create the buffers. This is done in `InitializeBufferCreationData()` function:
+## Preparing the buffer info
+The first step initializes the API-specific information to create the buffers in scene. This is done in `InitializeBufferCreationData()` function:
 ```cpp
 //Initialize the buffer data and API-specific info to create buffers
 void InitializeBufferCreationData();
 ```
 
-This function initializes the creation information for vertex buffer, index buffer, static constant buffer and dynamic constant buffer. It also initializes the necessary offsets and sizes to the data of these buffers. The infos are initialized separately with `CreateVertexBufferInfo()`, `CreateIndexBufferInfo()`, `CreateStaticConstantBufferInfo()`, and `CreateDynamicConstantBufferInfo()` functions, respectively.
+This function initializes the information to create the vertex buffer, the index buffer, the static constant buffer, and the dynamic constant buffer. It also initializes the necessary offsets and sizes of these buffers in memory. The information to create each buffer is initialized separately in `CreateVertexBufferInfo()`, `CreateIndexBufferInfo()`, `CreateStaticConstantBufferInfo()`, and `CreateDynamicConstantBufferInfo()` functions, respectively.
 
-Another thing that is done in the function is preparing static constant data to upload (static object locations and materials). The data is placed in `mStaticConstantData` with respect to the necessary alignment. It's taken from `mInitialStaticInstancedObjectData`, which was initialized during `BaseRenderableSceneBuilder::Build()`.
+Another thing done in this function is preparing the static constant data to upload (static object locations and materials). This data is taken from `mInitialStaticInstancedObjectData`, which was initialized during `BaseRenderableSceneBuilder::Build()`, and placed in `mStaticConstantData` with required alignment.
 
-The second step loads the textures from files and initializes the infos to create textures. This is done in `InitializeTextureCreationData()` function:
+## Preparing the texture info
+The second step loads the textures from files and initializes the API-specific information to create textures. This is done in `InitializeTextureCreationData()` function:
 ```cpp
 //Initialize the texture data and API-specific info to create textures
 void InitializeTextureCreationData();
 ```
 
-This function calls `AllocateTextureMetadataArrays()` to tell the API-specific scene how many textures should be created. After that, it loads the texture from each filename in `mTexturesToLoad` with `LoadTextureFromFile()` function. This function loads the texture data into a buffer and places it at correct alignments. The data loaded is placed in `mTextureData` buffer.
+This function calls `AllocateTextureMetadataArrays()` to tell the API-specific scene how many textures should be created. After that, it loads a texture from each filename in `mTexturesToLoad` with `LoadTextureFromFile()` function. This function loads the texture data and places it at required alignments into a buffer. Then the data gets merged into `mTextureData`.
 
-The third step finally finishes texture and buffer creation. It's done in `FinalizeBuffersAndTexturesCreation()` function:
+## Final texture and buffer initialization
+The third step finishes the creation of textures and buffers. It's done in `FinalizeBuffersAndTexturesCreation()` function:
 ```cpp
 //Create and allocate buffers and textures
 void FinalizeBuffersAndTexturesCreation();
@@ -481,6 +484,7 @@ void FinalizeBuffersAndTexturesCreation();
 
 There are only two lines in the function. One calls `FinishBufferCreation()`, which inititializes the buffers, and another calls `FinishTextureCreation()`, which initializes the textures. These functions are vastly different in two major APIs, so they were left virtual.
 
+## Uploading the data to the intermediate buffer
 The fourth step is responsible for creating the intermediate buffer and filling it in, which happens inside `UploadIntermediateData()` function:
 ```cpp
 //Upload the static data to the intermediate buffer
@@ -489,6 +493,7 @@ void UploadIntermediateData();
 
 First it calls `CreateIntermediateBuffer()` to create the buffer itself. This is an API-specific function. Second, it calculates the total size of different data to put in the buffer — vertices, indices, static constant data, and textures. Then it maps the buffer with API-specific `MapIntermediateBuffer()` function, copies the data into appropriate offsets, and unmaps the buffer with `UnmapIntermediateBuffer()` API-specific function.
 
+## Intializing dynamic buffer data
 The fifth step is copying the data to dynamic buffers. This is done in `InitializeDynamicConstantData()` function:
 ```cpp
 //Upload the dynamic data to CPU-visible buffer
@@ -499,6 +504,7 @@ First if calls API-specific `MapDynamicConstantBuffer()` function and stores the
 
 After that it initializes everything needed for object update algorithm. I.e. it allocates the storage for all helper buffers for data updating and puts the terminating {-1, -1} to the end of `mPrevFrameRigidMeshUpdates`. Finally, it gathers all initial object data from `mInitialRigidObjectData` and calls `UpdateRigidSceneObjects()` to send it to the correct locations in memory.
 
+## GPU-side initialization
 The final step of scene baking is sending the upload commands to the GPU. This is done in `HandleUploadCommands()` function:
 ```cpp
 //Send the upload commands to GPU and wait
