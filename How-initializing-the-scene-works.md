@@ -270,7 +270,7 @@ The process of building the base renderable scene is divided into eight major st
 7. Initialize the buffers of initial per-object data;
 8. Assign a `RenderableSceneObjectHandle` to each renderable scene object in core scene description.
 
-## Building the list of meshes
+## Building the sorted mesh list
 The first step, building the list of meshes sorted by submesh geometries, is done in `BuildSortedMeshList()` function:
 ```cpp
 //Step 1 of filling in scene data structures
@@ -289,8 +289,9 @@ struct NamedSceneMeshData
 
 This function goes through all the meshes in the scene description and puts them into the provided `outNamedSceneMeshes` vector. After adding a new mesh to the list, it sorts its `Submeshes` vector by the geometry name. This submesh-level ordering ensures the later correctness of the mesh-level ordering.
 
-After putting the meshes into the list, the function sorts the list, comparing the meshes lexicographically by their submesh geometries. Note that a static and a non-static mesh are considered non-equal even if their geometries is equal. The sorting handles it too.
+After putting the meshes into the list, the function sorts the list, comparing the meshes lexicographically by their submesh geometries. Note that a static and a non-static mesh are not equal even if their geometries are. The sorting handles it too.
 
+## Detecting instance spans
 The second step of the `Build()` function is to detect instance spans. It's done in the function with the same name:
 ```cpp
 //Step 2 of filling in scene data structures
@@ -302,6 +303,7 @@ Since `sceneMeshes` is sorted by geometry, meshes with the equal geometries are 
 
 The algorithm is pretty simple: put a marker at the start of the list, and remember the mesh under the marker. Then go through the list, comparing each mesh to the marked one. If the meshes differ, add the span from the marker to this point to the span list, and shift the marker to the current point. Repeat until the end of the list.
 
+## Sorting instance spans
 The third step of the `Build()` function is to sort obtained instance spans into 3 buckets: static non-instanced, static instanced and non-static. This is done in `SortInstanceSpans() function`:
 ```cpp
 //Step 3 of filling in scene data structures
