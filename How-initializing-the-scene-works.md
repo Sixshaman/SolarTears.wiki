@@ -482,7 +482,7 @@ The third step finishes the creation of textures and buffers. It's done in `Fina
 void FinalizeBuffersAndTexturesCreation();
 ```
 
-There are only two lines in the function. One calls `FinishBufferCreation()`, which inititializes the buffers, and another calls `FinishTextureCreation()`, which initializes the textures. These functions are vastly different in two major APIs, so they were left virtual.
+There are only two lines in the function. One calls `FinishBufferCreation()`, which inititializes the buffers, and another calls `FinishTextureCreation()`, which initializes the textures. These functions are vastly different in the two major APIs.
 
 ## Uploading the data to the intermediate buffer
 The fourth step is responsible for creating the intermediate buffer and filling it in, which happens inside `UploadIntermediateData()` function:
@@ -491,7 +491,7 @@ The fourth step is responsible for creating the intermediate buffer and filling 
 void UploadIntermediateData();
 ```
 
-First it calls `CreateIntermediateBuffer()` to create the buffer itself. This is an API-specific function. Second, it calculates the total size of different data to put in the buffer — vertices, indices, static constant data, and textures. Then it maps the buffer with API-specific `MapIntermediateBuffer()` function, copies the data into appropriate offsets, and unmaps the buffer with `UnmapIntermediateBuffer()` API-specific function.
+First it calls `CreateIntermediateBuffer()` to create the buffer itself. This is an API-specific function. Second, it calculates the total size of different data to put into the buffer — vertices, indices, static constant data, and textures. Then it maps the buffer with `MapIntermediateBuffer()` function, copies the data into the appropriate offsets, and unmaps the buffer with `UnmapIntermediateBuffer()` function.
 
 ## Intializing dynamic buffer data
 The fifth step is copying the data to dynamic buffers. This is done in `InitializeDynamicConstantData()` function:
@@ -500,9 +500,9 @@ The fifth step is copying the data to dynamic buffers. This is done in `Initiali
 void InitializeDynamicConstantData();
 ```
 
-First if calls API-specific `MapDynamicConstantBuffer()` function and stores the returned mapped pointer in `ModernRenderableScene::mSceneConstantDataBufferPointer`. This pointer is gonna be mapped persistently and never change.
+First if calls API-specific `MapDynamicConstantBuffer()` function and stores the returned pointer in `ModernRenderableScene::mSceneConstantDataBufferPointer`. This pointer is going to be mapped persistently and never change.
 
-After that it initializes everything needed for object update algorithm. I.e. it allocates the storage for all helper buffers for data updating and puts the terminating {-1, -1} to the end of `mPrevFrameRigidMeshUpdates`. Finally, it gathers all initial object data from `mInitialRigidObjectData` and calls `UpdateRigidSceneObjects()` to send it to the correct locations in memory.
+After that it initializes everything needed for object update algorithm. I.e. it allocates the storage for all helper buffers for data updating and puts the terminating {-1, -1} to the end of `mPrevFrameRigidMeshUpdates`. Finally, it gathers all initial object data from `mInitialRigidObjectData` and calls `UpdateRigidSceneObjects()` to send the data to the correct locations in memory.
 
 ## GPU-side initialization
 The final step of scene baking is sending the upload commands to the GPU. This is done in `HandleUploadCommands()` function:
@@ -526,7 +526,7 @@ RenderableScene* mVulkanSceneToBuild;
 ```
 
 ## API-specific buffer creation
-The approach to creating the resources is very different in two major API. In D3D12, the memory for the resources is allocated first and the resource objects are created after. In Vulkan, it's the other way around. In practice, it means that to allocate buffers in D3D12, `D3D12_RESOURCE_DESC` objects must be available to acquire the amount of necessary memory for the buffers. In Vulkan, it's `VkBuffer` objects themselves.
+The approach to creating the resources is very different in two major APIs. In D3D12, the memory for the resources is allocated first and the resource objects are created after. In Vulkan, it's the other way around. In practice, it means that to allocate buffers in D3D12, `D3D12_RESOURCE_DESC` objects must be available to acquire the amount of necessary memory for the buffers. In Vulkan, it's `VkBuffer` objects themselves.
 
 For this reason, `D3D12::RenderableSceneBuilder` stores the resource descriptions for the buffer objects:
 ```cpp
@@ -537,7 +537,7 @@ D3D12_RESOURCE_DESC1 mStaticConstantBufferDesc;
 D3D12_RESOURCE_DESC1 mDynamicConstantBufferDesc;
 ```
 
-These descriptions are initialized in the constructor with the default values. The calls to `Create*BufferInfo()` in the first step of `ModernRenderableSceneBuilder::Bake()` simply initialize the `Width` parameter of the description.
+These descriptions are initialized in the constructor with the default values. The calls to `Create*BufferInfo()` in the first step of `ModernRenderableSceneBuilder::Bake()` simply initialize the `Width` parameter of the descriptions.
 
 On the other hand, `Vulkan::RenderableSceneBuilder` doesn't store any creation data. The `Create*BufferInfo()` in this class directly create the corresponding buffer objects in `mVulkanSceneToBuild`, with everything except memory initialized.
 
@@ -554,7 +554,7 @@ std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> mSceneTextureSubresourceFootprin
 
 These footprinits refer to the locations in the intermediate buffer that stores the data for the subresources to initialize.
 
-In Vulkan, `vkCmdCopyBufferToImage` is used to initialize multiple subresources in a texture. Each subresource initialization is described by a `VkBufferImageCopy` structure. Vulkan scene builder stores all instances of these structure needed to initialize the texture subresources in the scene:
+In Vulkan, `vkCmdCopyBufferToImage` is used to initialize multiple subresources in a texture. Each subresource initialization is described by a `VkBufferImageCopy` structure. Vulkan scene builder stores all instances of this structure needed to initialize the texture subresources in the scene:
 ```cpp
 //Vulkan::RenderableSceneBuilder
 std::vector<VkBufferImageCopy> mSceneImageCopyInfos;
@@ -582,7 +582,7 @@ std::vector<VkFormat> mSceneImageFormats;
 ```
 
 ## API-specific texture initialization
-`ModernRenderableSceneBuilder` defines two functions for initializing the data necessary to create textures. The first one, `AllocateTextureMetadataArrays()`, simply allocates the storage for per-texture info arrays described above. The second one, `LoadTextureFromFile()`, is called for each texture and does the actual loading the data as well as filling in initialization info.
+`ModernRenderableSceneBuilder` defines two functions for initializing the data necessary to create textures. The first one, `AllocateTextureMetadataArrays()`, simply allocates the storage for the arrays described above. The second one, `LoadTextureFromFile()`, is called for each texture and does the actual loading the data as well as filling in initialization info.
 
 Both APIs use helper libraries to load a texture from file. D3D12 scene builder uses [DDSTextureLoader12](https://github.com/microsoft/DirectXTex/tree/master/DDSTextureLoader) from DirectXTex library. Vulkan scene builder uses [DDSTextureLoaderVk](https://github.com/Sixshaman/DDSTextureLoaderVk), which is a fork of DDSTextureLoader12 adapted to Vulkan.
 
@@ -590,7 +590,7 @@ Both loaders create the texture object when loading the texure. This is fine in 
 
 After loading the texture, we also need to fill in subresource initialization info. Luckily for us, DDS files store the subresources explicitly, which allows the loaders to return per-subresource initialization info with loaded texture data. This returned info gets transformed into appropriate formats and saved in the scene builder subresource info arrays.
 
-Another thing to note is alignment. D3D12 requires each mip row in the subresource data to be 256-byte aligned. The function `D3D12::RenderableSceneBuilder::LoadTextureFromFile()` handles it too, putting the data to appropriate offsets in `outTextureData`.
+Another thing to note is the alignment of the data. D3D12 requires each mip row in the subresource data to be 256-byte aligned. The function `D3D12::RenderableSceneBuilder::LoadTextureFromFile()` handles it too, putting the data to appropriate offsets in `outTextureData`.
 
 ## API-specific resource initialization finishing
 As with the initial initialization, `FinishBufferCreation()` and `FinishTextureCreation()` are implemented differently in D3D12 and Vulkan scene builders.
@@ -628,7 +628,7 @@ After that the scene is fully initialized.
 # Scene creating
 With all the internal details covered, we can talk about the scene initialization itself.
 
-The main scene initialization happens inside `Engine::CreateScene()`. Here we reset the `Scene` object, and create and fill the scene description. Then we initialize the renderable scene subsystem by calling `Renderer::InitScene()` and passing the renderable scene description to it. After that, we call `SceneDescription::BuildScene()`.
+The main scene initialization happens inside `Engine::CreateScene()`. Here we reset the `Scene` object, and create and fill the scene description. Then we initialize the renderable scene subsystem by calling `Renderer::InitScene()`, and passing the renderable scene description to it. After that, we call `SceneDescription::BuildScene()`.
 
 The `Renderer::InitScene()` method creates the corresponding scene builder, builds the internal `Renderer`'s scene, and returns the reference to it. 
 
