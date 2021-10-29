@@ -19,4 +19,11 @@ These groups are called _dependency levels_. Recording the commands for separate
 ## Multi-frame passes
 Some passes switch resources on a per-frame basis. For example, algorithms such as TAA use the data from the previous frame. Each frame the previous frame data gets swapped with the current frame data.
 
+This presents a problem. If an input of a pass switches every frame, the output of the connected previous pass should switch every frame too. This requires either updating the inputs and outputs of passes every frame, or storing a copy of each pass for each per-frame input and output combination.
+
+SolarTears adopts the second approach. The reason is that render passes are considered inseparable from their inputs and outputs. Thus, for each different per-frame input and output combination, a new render pass object is created. During rendering, the correct one is chosen every frame.
+
+## Pass properties
+Modern APIs expose different GPU queues that can execute work asynchronously. 
+
 To be continued...
