@@ -33,7 +33,7 @@ This presents a problem. If an input of a pass switches every frame, the output 
 
 SolarTears adopts the second approach. The reason is that render passes are considered inseparable from their inputs and outputs. Thus, for each different per-frame input and output combination, a new render pass object is created. During rendering, the correct one is chosen every frame.
 
-Because the backbuffer is a multi-frame resource, the present pass is multi-frame too. But there's a problem — in Vulkan, the swapchain images can be acquired out-of-order. I.e. after backbuffer#3 we render to backbuffer#1, then to backbuffer#0, and so on. This affects choosing the pass, so `RenderPassFrameSwapType` enumeration is used to distinguish the cases:
+Because the backbuffer is a multi-frame resource, the present pass is multi-frame too. But there's a problem — in Vulkan or DirectComposition, the swapchain images can be acquired out-of-order. I.e. after backbuffer#3 we render to backbuffer#1, then to backbuffer#0, and so on. This affects choosing the pass, so `RenderPassFrameSwapType` enumeration is used to distinguish the cases:
 ```cpp
 enum class RenderPassFrameSwapType
 {
@@ -75,4 +75,6 @@ uint16_t mViewportHeight;
 These settings are initialized before (re)creating the frame graph.
 
 # ModernFrameGraph
+The class `ModernFrameGraph` defines common methods and data structures for frame graph traversal in Vulkan and D3D12.
+
 To be continued...
