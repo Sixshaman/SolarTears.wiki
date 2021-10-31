@@ -206,4 +206,6 @@ virtual void RecordExecution(VkCommandBuffer commandBuffer, const RenderableScen
 
 In both cases, the function takes a command list to record the pass, the reference to the scene, the frame graph config, and the index of the frame in flight.
 
+The reference to the scene is only needed for some passes that access the scene data — G-Buffer, visibility buffer, shadows, depth prepass, etc. The frame in flight is only needed in these passes since it only influences the dynamic scene resources.
+
 To be continued...
