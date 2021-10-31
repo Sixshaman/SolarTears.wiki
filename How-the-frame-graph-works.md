@@ -75,6 +75,135 @@ uint16_t mViewportHeight;
 These settings are initialized before (re)creating the frame graph.
 
 # ModernFrameGraph
-The class `ModernFrameGraph` defines common methods and data structures for frame graph traversal in Vulkan and D3D12.
+The class `ModernFrameGraph` defines common methods and data structures for frame graph traversal in Vulkan and D3D12. The main data is defined in API-specific classes.
+
+The class stores the config of the frame graph:
+```cpp
+FrameGraphConfig mFrameGraphConfig;
+```
+
+Each API-specific frame graph stores the list of render passes. Each pass can have several per-frame copies, which are stored linearly in the list. `ModernFrameGraph` stores a frame span for each of the passes:
+```cpp
+std::vector<PassFrameSpan> mFrameSpansPerRenderPass;
+```
+
+Where `PassFrameSpan` is defined as begin + end + swap type:
+```cpp
+struct PassFrameSpan //Describes a set of passes switching within different frames
+{
+	uint32_t                Begin;
+	uint32_t                End;
+	RenderPassFrameSwapType SwapType;
+};
+```
+
+Here, `SwapType` is used to distinguish between choosing passes within span by linear frame index or by swapchain backbuffer index. For single-frame passes, `SwapType` is set to `Constant` and `End - Begin == 1`.
+
+To choose a pass within a frame span, `CalcPassIndex()` function is used:
+```cpp
+uint32_t CalcPassIndex(const PassFrameSpan& passFrameSpan, uint32_t swapchainImageIndex, uint32_t frameIndex) const;
+```
+
+This function returns flat linear pass index corresponding to either given backbuffer index or linear frame index in the given frame span.
+
+`ModernFrameGraph` also stores the list of dependency level spans:
+```cpp
+std::vector<Span<uint32_t>> mGraphicsPassSpansPerDependencyLevel;
+```
+
+Each element in `mGraphicsPassSpansPerDependencyLevel` is a range in `mFrameSpansPerRenderPass` for the corresponding dependency level.
+
+Both API-specific frame graphs store the list of all resource barriers needed during traversal. To get the barriers relative to the given pass, `ModernFrameGraph` stores the list of per-pass barrier spans:
+```cpp
+//Resource barrier spans. The ith element refers to barrier spans for ith render pass. The last element refers to barrier spans for swapchain acquire-present "pass"
+std::vector<BarrierPassSpan> mRenderPassBarriers;
+```
+
+Where `BarrierPassSpan` is defined as a pair of spans, one for the barriers before the pass and one for the barriers after the pass:
+```cpp
+struct BarrierPassSpan
+{
+	uint32_t BeforePassBegin;
+	uint32_t BeforePassEnd;
+	uint32_t AfterPassBegin;
+	uint32_t AfterPassEnd;
+};
+```
+
+There's one more element in mRenderPassBarriers than the number of passes. This element refers to the present pass, describing the barriers to put before presenting the swapchain image and the barriers to put after acquiring the swapchain image.
+
+# API-specific frame graphs
+The frame graphs for both Vulkan and D3D12 share some common elements.
+
+Both frame graphs store the linear list of texture resources with the memory for them:
+```
+//D3D12::FrameGraph
+std::vector<wil::com_ptr_nothrow<ID3D12Resource2>> mTextures;
+wil::com_ptr_nothrow<ID3D12Heap>                   mTextureHeap;
+
+//Vulkan::FrameGraph
+std::vector<VkImage>     mImages;
+std::vector<VkImageView> mImageViews;
+VkDeviceMemory           mImageMemory;
+```
+
+Both frame graphs store the list of resource barriers:
+```cpp
+//D3D12::FrameGraph
+std::vector<D3D12_RESOURCE_BARRIER> mResourceBarriers;
+
+//Vulkan::FrameGraph
+std::vector<VkImageMemoryBarrier> mImageBarriers;
+```
+
+The barrier spans for each pass are stored in the parent `ModernFrameGraph`, as said earlier.
+
+Both frame graphs store a flat list of render passes:
+```cpp
+//D3D12::FrameGraph, Vulkan::FrameGraph
+std::vector<std::unique_ptr<RenderPass>> mRenderPasses; //All render passes, sorted by dependency level
+```
+
+As said in `ModernFrameGraph` part, the passes are stored in a flat linear list, with multiple copies for multi-frame passes. Each element is an instance of abstact `RenderPass` class.
+
+The constructors of both frame graphs take the frame graph config and the references to device queue and command buffer interfaces. These references are saved to be used in traversal.
+
+# Frame graph traversal
+Both `D3D12::FrameGraph` and `Vulkan::FrameGraph` define the `Traverse()` function, which executes the traversal. The passes are recorded in parallel, using `ThreadPool`.
+
+For each dependency level span, a new job is added to the thread pool. The job is to begin the per-thread command list, record the passes, end the command list, and signal the waitable object to notify that job has finished. The waitable object is implemented with `std::latch`, because it's faster than a list of `std::future`s and much faster than Win32's `WaitForMultipleObjects()`.
+
+The thread pool takes one less job than the number of dependency levels. The last dependency level is recorded in the main thread. After that, the main thread waits for all other jobs to finish by waiting on `std::latch`.
+
+Finally, the main thread gathers all recorded command lists into a linear buffer and sends them to execution via the command queue interface. The linear buffer for the command lists is stored within the frame graph:
+```cpp
+//D3D12::FrameGraph
+//Used to track the command lists used to record the render passes
+std::vector<ID3D12CommandList*> mFrameRecordedGraphicsCommandLists;
+
+//Vulkan::FrameGraph
+//Used to track the command buffers used to record the render passes
+std::vector<VkCommandBuffer> mFrameRecordedGraphicsCommandBuffers;
+```
+
+This buffer is used only as a temporary per-frame storage.
+
+Each API-specific frame graph defines helper functions for begginning and ending a command list. In both cases, the functions are implemented trivially.
+
+Each API-specific frame graph also defines a helper function to record the passes within a dependency level. The function iterates through all per-frame pass spans for the given dependency level. For each per-frame span, the function chooses the `RenderPass` for the current frame with `CalcPassIndex`. Then it records before-pass barriers, the pass itself, and after-pass barriers to the given command list.
+
+# API-specific passes
+Both D3D12 and Vulkan extend the base pass classes for all pass type. I.e. there's both `D3D12::GBufferPass` and `Vulkan::GBufferPass` for `GBufferPassBase`, `D3D12::CopyImagePass` and `Vulkan::CopyImagePass` for `CopyImagePassBase`, and so on.
+
+Both APIs also define a generic `RenderPass` interface, with common methods for all passes within a given API. This interface defines an abstract `RecordExecution()` function, which is used to record the pass during frame graph traversal:
+```cpp
+//D3D12::RenderPass
+virtual void RecordExecution(ID3D12GraphicsCommandList6* commandList, const RenderableScene* scene, const FrameGraphConfig& frameGraphConfig, uint32_t frameResourceIndex) const = 0;
+
+//Vulkan::RenderPass
+virtual void RecordExecution(VkCommandBuffer commandBuffer, const RenderableScene* scene, const FrameGraphConfig& frameGraphConfig, uint32_t frameResourceIndex) const = 0;
+```
+
+In both cases, the function takes a command list to record the pass, the reference to the scene, the frame graph config, and the index of the frame in flight.
 
 To be continued...
