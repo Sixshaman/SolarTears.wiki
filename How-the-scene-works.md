@@ -165,22 +165,22 @@ The rendering approach in modern APIs shares some common elements regarding unif
 
 `ModernRenderableScene` contains the common logic to handle these features.
 
-First of all, it assumes that all uniform data frequently uploaded to GPU (frame data, per-object data for non-static-objects) is stored in a single large buffer. This buffer is assumed to be big enough to store the data for all frames in flight. The number of frames in flight is chosen in compile-time in the file RenderingUtils.hpp:
+First of all, it assumes that all uniform data frequently uploaded to GPU (per-frame data, per-object data for non-static-objects) is stored in a single upload buffer. This buffer is assumed to be large enough to store the data for all frames in flight. The number of frames in flight is chosen in compile-time in the file RenderingUtils.hpp:
 
 ```cpp
 //3 frames in flight for modern scenes is good enough
 constexpr uint32_t InFlightFrameCount = 3;
 ```
 
-Note that even though `ModernRenderableScene` actively uses the concept of multiple frames in flight, it never actually refers to the number in the class members.
+Note that even though `ModernRenderableScene` actively uses the concept of multiple frames in flight, it never refers to this number in the class members.
 
-Next, the large buffer for uniform data updates is further assumed to be persistently mapped into RAM. `ModernRenderableScene` stores the pointer to the start of the mapped buffer data:
+Next, the buffer to upload uniform data updates is further assumed to be persistently mapped into RAM. `ModernRenderableScene` stores the pointer to the start of the mapped buffer data:
 ```cpp
 //Persistently mapped pointer into host-visible constant buffer data
-void* mSceneConstantDataBufferPointer;
+void* mSceneUploadDataBufferPointer;
 ```
 
-Since the data has to be aligned to specific offsets _(with different alignments for different APIs and GPU)_, the aligned data size is stored to simplify the address calculation:
+Since the data has to be aligned to specific offsets _(different offsets for different APIs and GPUs)_, the aligned data size is stored to simplify the address calculation:
 ```cpp
 //Single-object constant buffer sizes, with respect to alignment
 uint32_t mObjectChunkDataSize;
@@ -190,71 +190,74 @@ uint32_t mMaterialChunkDataSize;
 
 Here `mObjectChunkDataSize` is the size of per-object data plus uniform data alignment, `mFrameChunkDataSize` is the size of per-frame data plus uniform data alignment, `mMaterialChunkDataSize` is the size of material data plus uniform data alignment. These values are only assigned once in the class constructor.
 
-Since GPU-local data (materials and static object data) is not backed up in RAM, we need to store the size of the data explicitly:
+The uniform data is stored in a single buffer. The buffer is divided onto 4 sections: for material data, for frame data, for per-object data for static objects, and for per-object data for non-static objects. The total sizes of these portions of the buffer are also explicitly stored:
 ```cpp
 //GPU-local constant buffer data sizes
 uint64_t mMaterialDataSize;
+uint64_t mFrameDataSize;
 uint64_t mStaticObjectDataSize;
-```
-This information is also used to find the number of materials and static instanced objects in numerous cases, since this information isn't stored anywhere either.
+uint64_t mRigidObjectDataSize;
+``` 
 
+## Uploading the data updates to GPU
+The data updates happen in two steps. First, the data is uploaded to the upload buffer. Second, the data is copied from the upload buffer to GPU-local memory.
 
+The reason for this architecture is to simplify the data usage. Since we can't upload the data to the memory currently read by GPU, we need to split the upload buffer into several per-frame sections. The immediate usage of the data from the upload buffer would require reading from the different parts of the buffer each frame. This logic can get complicated, especially when descriptors are added to the mix. Having an intermediate upload buffer constrains everything to the scene.
+
+## Uploading per-frame data
 To update the per-frame data, `ModernRenderableScene` provides `UpdateFrameData()` method:
 ```cpp
 void UpdateFrameData(const FrameDataUpdateInfo& frameUpdate, uint64_t frameNumber) override final;
 ```
 
-It accepts the frame data info (camera location and projection matrix) and the frame number. To update the data, it simply calculates the offset from `mSceneConstantDataBufferPointer` to the data for the current frame, calls `BaseRenderableScene::PackFrameData()` to construct a single `PerFrameData` structure, and `memcpy`s it to the mapped memory. This happens every frame, so there's no need to worry that GPU will see old data.
+The method accepts the frame data info (camera location and projection matrix) and the frame number. To upload the data, it calculates the offset from `mSceneUploadDataBufferPointer` to the data for the current frame, calls `BaseRenderableScene::PackFrameData()` to construct a single `PerFrameData` structure, and `memcpy`s it to the mapped memory. This happens every frame, so there's no need to worry that GPU will see old data.
 
-
-The algorithm to update the non-static per object data is much more sophisticated. First of all, there's no reason to upload the object data update if the object hasn't moved in the present frame. However, the recently data should persist for multiple frames, to update the portions of the buffer for all frames in flight. Second, in the case the object *does* move for several frames in a row, the persisted data should be updated too.
+## Uploading per-object data
+The algorithm to update per-object data is more sophisticated. First of all, there's no reason to upload the object data update if the object hasn't moved in the present frame. However, the recently uploaded data should persist for multiple frames, to update the portions of the buffer for all frames in flight. In the case the object *does* move for several frames in a row, the persisted data should be replaced.
 
 The traditional approach to mitigate these problems is to keep the dirty frames count within each object. In the case of object update the dirty frame count for the object resets to the number of frames in flight. Each frame the dirty frame count for each object is checked and if it's not zero, it decrements and the data gets copied into mapped memory.
 
 I don't like this approach. It requires storing a small extra number, thrashing the beauty of the data alignment. Plus it requires making ugly checks each frame. I present another way to do it.
 
-The algorithm uses several helper members. First, we obviously need a copy of the data to be uploaded to GPU. Since the number of updates can be quite small compared to the total number of objects in the scene, we create two lists. One list holds the data itself to be uploaded, another holds the indices of the meshes that the data corresponds to:
+The algorithm uses several helper members. First, we obviously need a copy of the data to be uploaded to GPU. Since the number of updates can be quite small compared to the total number of objects in the scene, we first create two lists.
 
+One list holds the data itself to be uploaded in the current frame. The list can be filled partially, so we'll also store the actual number of elements:
+```cpp
+//The object data that is gonna be uploaded to GPU. The elements in mCurrFrameDataToUpdate correspond to elements in mCurrFrameRigidMeshUpdateIndices
+std::vector<PerObjectData> mCurrFrameDataToUpdate;
+uint32_t                   mCurrFrameUpdatedObjectCount;
+```
+
+Another list holds the indices of the meshes that the data corresponds to:
 ```cpp
 //The rigid object data indices to update in the current frame, sorted. Used immediately each frame for rendering after updating
 std::vector<uint32_t> mCurrFrameRigidMeshUpdateIndices;
-
-//The object data that is gonna be uploaded to GPU. The elements in mCurrFrameDataToUpdate correspond to elements in mCurrFrameRigidMeshUpdateIndices
-std::vector<PerObjectData> mCurrFrameDataToUpdate;
 ```
 
-The algorithm is built in such a way that `mCurrFrameRigidMeshUpdateIndices` always gets filled sorted by object index. It's not necessary, but it helps with cache coherence.
+The algorithm is built in such a way that `mCurrFrameRigidMeshUpdateIndices` is always sorted by object index. It's not necessary, but it helps with cache coherence.
 
-With these data structures, the updating is trivial:
-```cpp
-uint32_t frameResourceIndex = frameNumber % Utils::InFlightFrameCount;
-for(uint32_t updateIndex = 0; updateIndex < currFrameUpdateCount; updateIndex++)
-{
-	uint32_t meshIndex = mCurrFrameRigidMeshUpdateIndices[updateIndex];
+With these data structures, the updating itself is trivial. For each object update in `mCurrFrameDataToUpdate`, we get the corresponding object index from `mCurrFrameRigidMeshUpdateIndices`. Then we use this index to calculate the offset in the upload buffer, and `memcpy` the data.
 
-	uint64_t objectDataOffset = CalculateRigidObjectDataOffset(frameResourceIndex, meshIndex);
-	memcpy((std::byte*)mSceneConstantDataBufferPointer + objectDataOffset, &mCurrFrameDataToUpdate[updateIndex], sizeof(PerObjectData));
-}
-```
+After that the current frame updates become leftovers. The next frame some of the leftovers will be used to update the dirty data from previous frames in flight. Other leftovers will be discarded.
 
-Next, we need a list of leftover updates from the previous frame:
+The list of leftover updates from the previous frame is stored in another class member:
 ```cpp
 //Leftover updates from the previous frame
 std::vector<PerObjectData> mPrevFrameDataToUpdate;
 ```
 
-After all the `memcpy`s happened, we simply `swap` the `mPrevFrameDataToUpdate` and `mCurrFrameDataToUpdate`. Now the only question is how to remove leftovers and add new updates as necessary.
+After all the `memcpy`s happened, we `swap` the `mPrevFrameDataToUpdate` and `mCurrFrameDataToUpdate`. Now the only question is how exactly do we remove leftovers and process new updates.
 
-The main requirement is to send the object updates sorted by their object data index. This may seem strict, but it's not that bad. If the objects are stored in BVH, the updated object list can easily be constucted in sorted order from the start, without the need to sort explicitly. The sorting plays a key role - since the results are sorted too as stated above, we can **merge** the old data with the new data as in regular array merge! Moreover, we can easily discard the old leftovers on the fly, when we find the newer data!
+The main requirement is to send the object updates sorted by their object data index. This may seem strict, but it's not that bad. If the objects are stored in the tree data structure (i.e. BVH), the updated object list can easily be constucted in sorted order from the start, without the need to sort explicitly. The sorting plays a key role - since the results are sorted too as stated above, we can **merge** the old data with the new data as in regular array merge! Moreover, this also allows us to easily discard the old leftovers on the fly!
 
-To implement it, we need two more arrays. Their purpose is to maintain a "flat" list of leftovers — meaning that instead of storing one copy of data stating it has 3 dirty frames, they store 3 copies of data. This may seem wasteful, but it simplifies the work, because it lets us not think about updating, checking and decrementing the counter. These data structures are:
+To implement it, we need two more arrays. Their purpose is to maintain a "flat" list of leftovers — instead of storing one copy of the data stating it has 3 dirty frames, they store 3 copies of data. This may seem wasteful, but it simplifies the work, because it allows us to not think about updating, checking and decrementing the counter. These arrays are stored as the scene class members:
 ```cpp
 //Leftover updates to update all dirty data for frames in flight. Sorted by mesh indices, ping-pong with each other
 std::vector<RigidObjectUpdateMetadata> mPrevFrameRigidMeshUpdates;
 std::vector<RigidObjectUpdateMetadata> mNextFrameRigidMeshUpdates;
 ```
 
-Where `RigidObjectUpdateMetadata` is defined as:
+Where `RigidObjectUpdateMetadata` is defined as per-object buffer index + leftover update index:
 ```cpp
 struct RigidObjectUpdateMetadata
 {
@@ -263,25 +266,25 @@ struct RigidObjectUpdateMetadata
 };
 ```
 
-Here, MeshHandleIndex is just the index into the main per-object data buffer, and ObjectDataIndex is the index in mCurrFrameDataToUpdate that stores the data to send in per-object data buffer. Since both arrays may only partially be full, they always have {-1, -1} as the final element to mark the end. This saves us from storing the number of elements for each array.
+Here, MeshHandleIndex is just the index into the main per-object data buffer, and ObjectDataIndex is the index in mCurrFrameDataToUpdate that stores the data to send in per-object data buffer. Since both arrays may only partially be full, they have {-1, -1} as the final element to mark the end. This saves us from storing the number of elements for each array.
 
 Two arrays are needed to ping-pong the data between them. One frame `mPrevFrameRigidMeshUpdates` writes to `mNextFrameRigidMeshUpdates`, next frame they swap the roles.
 
 With all this, we can finally talk about the update algorithm. It serves several purposes: picking the objects to update in the current frame from the leftovers and the new updates, discarding and replacing old leftovers, and merging new object updates into the leftover update list. The algorithm is:
 1. Take an element from `mPrevFrameRigidMeshUpdates` (leftover);
 2. Take an element from `rigidObjectUpdates` (new update);
-3. Compare the object data index of both elements.
-4. If leftover object index is less than new object index, add the leftover to the current frame updates. Add the remaining leftovers for the same object to mNextFrameRigidMeshUpdates.
-5. If two indices are equal, add the new data to the current frame updates. Add (frames in flight - 1) copies of the new object update to mNextFrameRigidMeshUpdates. Discard the remaining leftovers.
-6. If leftover object index is greater than new object index, add the new data to the current frame updates. Add (frames in flight - 1) copies of the new object update to mNextFrameRigidMeshUpdates.
+3. Compare the object data buffer index of both elements.
+4. If the leftover object index is less than the new object index, add the leftover to the current frame updates. Add the remaining leftovers for the same object to the list of the next frame leftovers.
+5. If two indices are equal, add the new data to the current frame updates. Add (frames in flight - 1) copies of the new object update to the list of the next frame leftovers. Discard the remaining leftovers.
+6. If the leftover object index is greater than the new object index, add the new data to the current frame updates. Add (frames in flight - 1) copies of the new object update to mNextFrameRigidMeshUpdates.
 7. Repeat steps 1-6 until both arrays are empty.
 8. Swap `mNextFrameRigidMeshUpdates` and `mPrevFrameRigidMeshUpdates`.
 
 Step 4 processes the case when the object needs to be updated with leftover data (dirty frames count > 0, no new updates for the object). Step 5 processes the case when the leftover data needs to be replaced with new one (current dirty frames count > 0, new update for the object is available). Step 6 processes the case when there's no leftover data for the object, but new one is available (current dirty frames count = 0, new update for the object is here).
 
-Note that with this approach this function always needs to be called (with empty `rigidObjectUpdates` span in the case of no updates). Without it, the leftovers won't be processed as needed.
+Note that with this approach this function always needs to be called, even when there's no updates (in this case an empty span of updates is passes). Without it, the leftovers can't be processed.
 
-## Vulkan and D3D12 scenes
+# Vulkan and D3D12 scenes
 Both API-specific scene classes use similar approach to render objects. The architecture of the classes doesn't actually specify *the way* the objects are gonna be rendered. Instead, the scene classes only store the necessary buffers and textures.
 
 Most of the data in the two scenes only differs by type. I decided that abstracting low-level details like buffers and images would be too expensive, so I put all the differently typed data in two separate classes.
@@ -306,19 +309,19 @@ D3D12_INDEX_BUFFER_VIEW  mSceneIndexBufferView;
 
 Both scenes have a method `PrepareDrawBuffers()`, which binds the vertex and index buffers to the provided command list. The parameters `IndexCount`, `FirstIndex`, and `VertexOffset` of SceneSubmesh refer to the data in these buffers.
 
-Next, both scenes have two uniform buffers - one for static data (static object locations, materials) and one for dynamic data (non-static object locations, per-frame data):
+Next, both scenes have two buffers for uniform data — a buffer for main uniform storage and an intermediate upload buffer for dynamic data (non-static object locations, per-frame data):
 ```cpp
 //Vulkan::RenderableScene
-VkBuffer mSceneStaticUniformBuffer;  //Common buffer for all static uniform buffer data
-VkBuffer mSceneDynamicUniformBuffer; //Common buffer for all dynamic uniform buffer data
+VkBuffer mSceneUniformBuffer; //Common buffer for all uniform buffer data
+VkBuffer mSceneUploadBuffer;  //Common buffer for all data to upload
 
 //D3D12::RenderableScene
-wil::com_ptr_nothrow<ID3D12Resource> mSceneStaticConstantBuffer;  //Common buffer for all static constant buffer data (GPU-local)
-wil::com_ptr_nothrow<ID3D12Resource> mSceneDynamicConstantBuffer; //Common buffer for all dynamic constant buffer data (CPU-visible)
+wil::com_ptr_nothrow<ID3D12Resource> mSceneConstantBuffer; //Common buffer for all constant buffer data (GPU-local)
+wil::com_ptr_nothrow<ID3D12Resource> mSceneUploadBuffer;   //Common buffer for all dynamic upload data (CPU-visible)
 ```
 
 
-Both scenes also have the list of object textures. The Vulkan scene also stores the list of texture views (this concept is not used in D3D12):
+Both scenes also have the list of object textures. Vulkan scene also stores the list of texture views (this concept is not used in D3D12):
 ```cpp
 //Vulkan::RenderableScene
 std::vector<VkImage>     mSceneTextures;
@@ -332,7 +335,7 @@ std::vector<wil::com_ptr_nothrow<ID3D12Resource2>> mSceneTextures;
 The parameters `TextureIndex` and `NormalMapIndex` in `SceneMaterials` are indices into these arrays.
 
 
-Finally, both scenes store the memory objects for GPU-local buffers, CPU-visible buffers, and textures. We need three different memory objects because older GPUs require different memory objects for buffers and textures, and because CPU-visible and GPU-local data has different access flags on older GPUs. The objects are defined as:
+Both scenes also store the memory objects for GPU-local buffers, for CPU-visible buffers, and for textures. We need three different memory objects because older GPUs require different memory objects for buffers and textures, and because CPU-visible and GPU-local data has different access flags on older GPUs. The objects are defined as:
 ```cpp
 //Vulkan::RenderableScene
 VkDeviceMemory mBufferMemory;
@@ -345,9 +348,12 @@ wil::com_ptr_nothrow<ID3D12Heap> mHeapForCpuVisibleBuffers;
 wil::com_ptr_nothrow<ID3D12Heap> mHeapForTextures;
 ```
 
-The data descriptors are stored completely from the scene. The scene does not and should not have to know how exactly its objects are used.
+## Drawing in API-specific scenes
+To draw objects, both scenes provide two methods: `DrawStaticObjects()` and `DrawNonStaticObjects()`. Each method simply goes through all the meshes in the corresponding object span, and for each mesh it goes through all its submeshes and emits a drawcall. Both methods accept a per-submesh callback that gets called for each submesh, and the second method also accepts a per-mesh callback that gets called for each mesh. The callbacks are used to bind the necessary descriptors, set per-object push/root constants, and so on.
 
+Two different methods are used because it's usually necessary to switch the pipeline (Vulkan) or pipeline state (D3D12) between drawing these sets of objects.
 
-To draw objects, both scenes provide three methods: `DrawStaticObjects()`, `DrawStaticInstancedObjects()`, and `DrawRigidObjects()`. Each method simply goes through all the meshes in the corresponding object span, and for each mesh it goes through all its submeshes and emits a drawcall. All methods also accept a per-mesh callback that gets called for each mesh, and a per-submesh callback that gets called for each submesh. The callbacks are used to bind the necessary descriptors, set per-object push/root constants, and so on.
+The data descriptors are stored separately from the scene. The scene does not and should not have to know how exactly its objects are used.
 
-Three different methods are used because it's usually necessary to at least switch the pipeline (Vulkan) or pipeline state (D3D12) between drawing these sets of objects.
+## Data updating in API-specific scenes
+To be continued...
