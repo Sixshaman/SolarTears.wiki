@@ -1,4 +1,3 @@
-# Scene
 I'm writing this article because I want to be able to easily remember how everything works.
 
 There's a core scene class (`Scene`) and the renderable subsystems ("renderable scene"). At the time of writing, there are 4 renderable scene classes:  
@@ -11,10 +10,10 @@ There are also plans to add `ClassicRenderableScene` class with common data and 
 
 Most of the data different to D3D12 and Vulkan scenes only differs in data type, i.e. Vulkan scene has the list of textures as `std::vector<VkImage>`, and D3D12 scene has the list of textures as `std::vector<wil::com_ptr<ID3D12Resource1>>`.
 
-## Core scene
-The `Scene` class is the core system that binds together different possible components — input, rendering, potentially sound, physics, and animation. The class doesn't handle these specific tasks, it tells the subsystems to do it.
+# Core scene
+The `Scene` class is the core system that binds together different components — input, rendering, potentially sound, physics, and animation. All these tasks are handled by the subsystems of the scene. Subsystems are separate classes, and the core `Scene` class doesn't deal any subsystem-specific tasks.
 
-The `Scene` class stores the list of objects. Each object has a unique id, a location in the scene and the handles to the object components in different scene subsystems:
+The `Scene` class stores the list of scene objects. Each object has a unique id, a location in the scene and the handles to the object components in different scene subsystems:
 ```cpp
 struct SceneObject
 {
@@ -35,35 +34,37 @@ struct SceneObjectLocation
 	DirectX::XMFLOAT4 RotationQuaternion;
 }
 ```
+This struct also has the methods to align the principal object axes with specific directions.
 
-It also has the methods to align the principal object axes with specific directions.
+## Scene camera
+The `Scene` class stores exactly one object representing the camera. The camera object is treated just like any other scene object, with special reserved `Id`. The camera location is stored in the `SceneObjectLocation` of this object.
 
-
-Besides the list of objects, `Scene` class also contains the camera parameters:
+Camera-specific parameters are stored in a separate `Scene` member:
 ```cpp
 PinholeCamera mCamera;
 ```
 
-Thes `PinholeCamera` class defines the projection parameters of the camera — FOV, aspect ratio and near and far planes. It doesn't define the camera position, because the camera itself is treated just like any other scene object, with the special reserved `Id`. So to construct the view matrix needed to update per-frame data in the renderable component, the `Scene` class calculates it from the location of the object with `Camera` id.
+The `PinholeCamera` class defines the projection parameters of the camera — FOV, aspect ratio, and near and far planes. 
 
-Another thing the `Scene` class stores is, of course, the renderable subsystem pointer:
+The view matrix for the camera is constructed from the location of the object with `Camera` id. The projection matrix is constructed from `mCamera` parameters.
+
+## Scene subsystems
+Another thing the `Scene` class stores is the renderable subsystem pointer:
 ```cpp
 BaseRenderableScene* mRenderableComponentRef;
 ```
 
-Each frame the scene first processes the controls and updates the camera position based on the inputs. Next, it updates its subsystems in order. 
-
-For now, the only subsystem to update is the renderable scene. Two things need to be updated: per-frame data and per-object data. These things get sent to the renderable scene one after another.
-
+The subsystems are updated in order:
+1. Process the inputs and update the camera position;
+2. Update all moving object positions;
+3. Send updated camera and object data to the renderable subsystem.
 
 ## RenderableSceneObjectHandle
-To link the core scene objects with their renderable info, the `RenderableSceneObjectHandle` data type exists. It's defined as a 32-bit number where top 4 bits describe the object type (static mesh, non-static mesh, light, etc.), and the rest 28 bits define the renderable object id.
+To link the scene objects with their renderable components, each scene object stores a `RenderableSceneObjectHandle`. It's defined as an alias to 32-bit unsigned integer. Non-renderable scene objects always have 0xffffffff for the value of `RenderableSceneObjectHandle`.
 
-The renderable object id is guaranteed to be equal to per-object data index specific to the renderable scene. As such, it's directly used to update the object data, without any additional calculation. There's also a default value, 0x0fffffff, which describes and "invalid object handle". Every non-renderable `SceneObject` instance will have this default value for its `RenderableSceneObjectHandle`.
+The renderable subsystem uses this handle as an id when updating the object data.
 
-`RenderableSceneObjectHandle` is defined as a template type for the possibility of extending it to 64 bits.
-
-## BaseRenderableScene
+# BaseRenderableScene
 `BaseRenderableScene` contains the base logic and data types for rendering APIs. The most inner data piece is the list of renderable submeshes:
 
 ```cpp
@@ -83,7 +84,7 @@ struct SceneSubmesh
 };
 ```
 
-Some scene objects can contain multiple submeshes with different materials. I.e. a building can be constucted from a submesh with concrete material and a submesh with glass material. To describe a composite object, another structure is used:
+Some scene objects contain multiple submeshes with different materials. I.e. a building can be constucted from a submesh with concrete material and a submesh with glass material. To describe a composite object, `SceneMesh` structure is used:
 
 ```cpp
 //Describes a single composite object
@@ -96,9 +97,9 @@ struct SceneMesh
 };
 ```
 
-It consists of the per-object data index, instance count, and a submesh span. Each mesh can have multiple instances to draw things like trees or gravestones. The instance count is stored per-mesh instead of per-submesh because it's likely that all parts of the object are instanced.
+It consists of the per-object data index, instance count, and a submesh span. Each mesh can have multiple instances, which helps drawing things like trees or gravestones. The instance count is stored per-mesh instead of per-submesh because it's usually all parts of the object are instanced.
 
-The `PerObjectDataIndex` member corresponds to the value of the `RenderableSceneObjectHandle` for the mesh.
+For core scene objects with meshes, the `SceneObject::RenderableSceneObjectHandle` value corresponds to `SceneMesh::PerObjectDataIndex`.
 
 `BaseRenderableScene` stores all meshes in a single array:
 
@@ -106,28 +107,26 @@ The `PerObjectDataIndex` member corresponds to the value of the `RenderableScene
 std::vector<SceneMesh> mSceneMeshes; //All meshes registered in scene
 ```
 
+The list of meshes in the scene is divided to static unique meshes and all other meshes. Static unique meshes have the positional data baked directly into geometry, and their `PerObjectDataIndex` is always -1. Other meshes, such as static meshes with multiple instances, or meshes with changeable position, store the positional data in a separate buffer, and take the data from the buffer each draw call.
 
-All meshes in scene are divided to static non-instanced, static instanced, and non-static. Non-static meshes are assumed to constantly change their location, and their object data has to be uploaded to GPU every time it happens. Static instanced meshes only need to upload their location to the GPU once, so they can store it in the fast GPU-local memory. Finally, static non-instanced meshes don't have to store geometry separately from location at all, and their positional data can be baked directly into geometry.
-
-`BaseRenderableScene` stores different mesh arrays in separate spans pointing to `mSceneMeshes`:
+`BaseRenderableScene` stores these parts in spans pointing to `mSceneMeshes`:
 ```cpp
-Span<uint32_t> mStaticMeshSpan;          //Meshes that never move and have the positional data baked into vertices
-Span<uint32_t> mStaticInstancedMeshSpan; //Meshes that never move and have the positional data potentially stored in fast immutable memory
-Span<uint32_t> mRigidMeshSpan;           //Meshes that move and have the positional data stored in CPU-visible memory
+Span<uint32_t> mStaticUniqueMeshSpan; //Meshes that have the positional data baked into vertices
+Span<uint32_t> mNonStaticMeshSpan;    //Meshes with positional data stored in a constant buffer
 ```
 
-
-The materials define how the light interacts with a surface during rendering. The material struct is defined as
+The scene also defines the material type. The material controls how the light interacts with a surface during rendering. In current implementation,  the materials only contain a reference to the texture and a reference to a normal map:
 ```cpp
 struct RenderableSceneMaterial
 {
 	uint32_t TextureIndex;
 	uint32_t NormalMapIndex;
 };
-``` 
+```
 
+The materials themselves are stored in API-specific buffers, so `BaseRenderableScene` only defines the type.
 
-The per-object data is just the world matrix of the mesh:
+`BaseRenderableScene` also defines the types for per-object data and per-frame data. Per-object data is just the world matrix of the mesh:
 ```cpp
 struct PerObjectData
 {
@@ -135,20 +134,7 @@ struct PerObjectData
 };
 ```
 
-`BaseRenderableScene` provides `PackObjectData` method to transform object location (position + scale + rotation quaternion) to per-object data (world matrix).
-
-**Mesh instances and buffer data**  
-Suppose we want to draw a multiple-instanced mesh. Each instance of the mesh has the same number of submeshes and same submesh geometries, but a different location and different submesh materials. We want to be able to refer to the object data for all mesh instances with a single `PerObjectDataIndex`, and to all different materials for a submesh with a single `MaterialIndex`.
-
-Referring to the object data is done with storing the data for multiple instances linearly and making `PerObjectDataIndex` refer to the data for the first instance only. The other data can be obtained by adding the instance index:
-![изображение](https://user-images.githubusercontent.com/8112274/138609643-7f56ec4e-5f25-491c-af7a-cacbe0fec546.png)
-
-The materials are a bit more tricky to handle. The materials are stored per-instance, and the drawing is done per-submesh. I.e. first we draw all instances of submesh #0, then all instances of submesh #1, then all instances of submesh #2, and so on. This means that to access the materials by instance id, each submesh instance should have its own material. For this reason, SolarTears duplicates all materials for multiple-instance meshes.
-
-The difference between the buffer for static instanced meshes and the buffer for rigid meshes can either be solved using the GPU descriptors instead of direct buffer addresses, or calculate different buffer initial offset depending on the type of the mesh.
-
-
-Besides per-object data, per-frame data is also defined. It consists of combined view-projection matrix:
+Per-frame data is the combined view-projection matrix:
 ```cpp
 struct PerFrameData
 {
@@ -156,17 +142,28 @@ struct PerFrameData
 };
 ```
 
-`BaseRenderableScene` provides `PackFrameData` method to transform camera location (position + scale + rotation quaternion) and its projection matrix to per-frame data.
+`BaseRenderableScene` provides `PackObjectData` method to transform object location (position + scale + rotation quaternion) to per-object data (world matrix). It also provides a `PackFrameData` method to transform camera location and its projection matrix to per-frame data.
 
 
-## ModernRenderableScene
-The rendering approach in modern APIs shares some common elements regarding uniform data updates and storage:
-— For better performance, the uniform data should be sub-allocated from a single buffer instead of creating a new buffer for each object;
-— The uniform data can be persistently mapped onto RAM;
-— The data in buffers has to be aligned to specific offsets;
-— The data can't be uploaded to the parts of the buffer still used by GPU.
+## Mesh instances and buffer data
+Suppose we want to draw a multiple-instanced mesh. Each instance of the mesh has the same number of submeshes and same submesh geometries, but a different location and different submesh materials. We want to be able to refer to the object data for all mesh instances with a single `PerObjectDataIndex`, and to all different materials for a submesh with a single `MaterialIndex`.
 
-As such, `ModernRenderableScene` contains the common logic to handle these features.
+Referring to the object data is done with storing the data for multiple instances linearly and making `PerObjectDataIndex` refer to the data for the first instance only. The data for other instances can be obtained by adding the instance index:
+![изображение](https://user-images.githubusercontent.com/8112274/138609643-7f56ec4e-5f25-491c-af7a-cacbe0fec546.png)
+
+The materials are trickier to handle. They need to be stored per-instance, and the drawing is done per-submesh. I.e. first we draw all instances of submesh #0, then all instances of submesh #1, then all instances of submesh #2, and so on. This means that to access the materials by instance id, each submesh should define a material for each of its instances.
+
+For single-instance meshes, if two submeshes have the same material, they can just refer to the same `MaterialIndex`. For multiple-instance meshes, it can only happen if the materials for _all_ instances of two submeshes are the same. Since it's too complicated to handle, SolarTears always duplicates the materials for multiple-instance meshes.
+
+
+# ModernRenderableScene
+The rendering approach in modern APIs shares some common elements regarding uniform data storage and updates:  
+— For better performance, the uniform data should be sub-allocated from a single buffer instead of creating a new buffer for each object;  
+— The data in uniform buffers has to be aligned to specific offsets;  
+— The buffers for data upload can be persistently mapped onto RAM;  
+— The data can't be uploaded to the parts of the buffer still used by GPU.  
+
+`ModernRenderableScene` contains the common logic to handle these features.
 
 First of all, it assumes that all uniform data frequently uploaded to GPU (frame data, per-object data for non-static-objects) is stored in a single large buffer. This buffer is assumed to be big enough to store the data for all frames in flight. The number of frames in flight is chosen in compile-time in the file RenderingUtils.hpp:
 
