@@ -11,7 +11,7 @@ There are also plans to add `ClassicRenderableScene` class with common data and 
 Most of the data different to D3D12 and Vulkan scenes only differs in data type, i.e. Vulkan scene has the list of textures as `std::vector<VkImage>`, and D3D12 scene has the list of textures as `std::vector<wil::com_ptr<ID3D12Resource1>>`.
 
 # Core scene
-The `Scene` class is the core system that binds together different components — input, rendering, potentially sound, physics, and animation. All these tasks are handled by the subsystems of the scene. Subsystems are separate classes, and the core `Scene` class doesn't deal any subsystem-specific tasks.
+The `Scene` class is the core system that binds together different components — input, rendering, and potentially sound, physics, and animation. All these tasks are handled by the subsystems of the scene. Subsystems are separate classes, and the core `Scene` class doesn't deal any subsystem-specific tasks.
 
 The `Scene` class stores the list of scene objects. Each object has a unique id, a location in the scene and the handles to the object components in different scene subsystems:
 ```cpp
