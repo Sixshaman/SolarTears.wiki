@@ -4,9 +4,9 @@ Currently, there's a core scene class (`Scene`) and the different implementation
 `BaseRenderableScene`     — common data and methods for all rendering APIs;  
 `ModernRenderableScene`   — common data and methods for D3D12 and Vulkan rendeing APIs;  
 `D3D12::RenderableScene`  — specific data and methods for D3D12 scenes;  
-`Vulkan::RenderableScene` — specific data and methods for Vulkan scenes;  
+`Vulkan::RenderableScene` — specific data and methods for Vulkan scenes.  
   
-There are also plans to add `ClassicRenderableScene` class with common data and methods for OpenGL and D3D11 APIs, and `OGL::RenderableScene` + `D3D11::RenderableScene classes` for these specific APIs.
+There are also plans to add `ClassicRenderableScene` with common data and methods for OpenGL and D3D11 APIs, and `OGL::RenderableScene` + `D3D11::RenderableScene classes` for these specific APIs.
 
 Most of the data different to D3D12 and Vulkan scenes only differs in data type, i.e. Vulkan scene has the list of textures as `std::vector<VkImage>`, and D3D12 scene has the list of textures as `std::vector<wil::com_ptr<ID3D12Resource1>>`.
 
