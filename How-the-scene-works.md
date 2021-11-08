@@ -3,8 +3,8 @@ I'm writing this article because I want to be able to easily remember how everyt
 Currently, there's a core scene class (`Scene`) and the different implementations of the renderable subsystem ("renderable scene"). At the time of writing, there are 4 renderable scene classes:  
 `BaseRenderableScene`     — common data and methods for all rendering APIs;  
 `ModernRenderableScene`   — common data and methods for D3D12 and Vulkan rendeing APIs;  
-`D3D12::RenderableScene`  — specific data and methods to draw D3D12 scenes;  
-`Vulkan::RenderableScene` — specific data and methods to draw Vulkan scenes;  
+`D3D12::RenderableScene`  — specific data and methods for D3D12 scenes;  
+`Vulkan::RenderableScene` — specific data and methods for Vulkan scenes;  
   
 There are also plans to add `ClassicRenderableScene` class with common data and methods for OpenGL and D3D11 APIs, and `OGL::RenderableScene` + `D3D11::RenderableScene classes` for these specific APIs.
 
