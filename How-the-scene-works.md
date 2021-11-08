@@ -355,5 +355,24 @@ Two different methods are used because it's usually necessary to switch the pipe
 
 The data descriptors are stored separately from the scene. The scene does not and should not have to know how exactly its objects are used.
 
-## Data updating in API-specific scenes
-To be continued...
+## Uniform data updating in API-specific scenes
+Uploading the uniform data to the upload buffer in `ModernRenderableScene::UpdateRigidSceneObjects` is only the first part of sending the object updates. The second part is copying the data from the upload buffer to the GPU-local uniform buffer.
+
+Both D3D12 and Vulkan scenes provide a method for the latter, `CopyUploadedSceneObjects`. This method copies the updated object data from CPU-visible to GPU-local memory using dedicated GPU copy queue. The updated object indices are acquired from `mCurrFrameRigidMeshUpdateIndices`.
+
+After copying, the scene signals a fence (D3D12) or a semaphore (Vulkan) to synchronize the copy operation with rendering. The synchronization primitives are stored in the scenes:
+```cpp
+//D3D12::RenderableScene
+UINT64 mUploadCopyFenceValues[Utils::InFlightFrameCount];
+
+//Vulkan::RenderableScene
+VkSemaphore mUploadCopySemaphores[Utils::InFlightFrameCount];
+```
+
+The scene provides a method, `GetUploadFenceValue()` (D3D12)/`GetUploadSemaphore()` (Vulkan), to get the synchronization primitive for given frame.
+
+D3D12 issues a command for each object data to copy between buffers. Vulkan allows copying all objects with a single command referring to different `VkBufferCopy` regions. These regions get placed into an intermediate array:
+```
+//Vulkan::RenderableScene
+std::vector<VkBufferCopy> mCurrFrameUploadCopyRegions;
+```
