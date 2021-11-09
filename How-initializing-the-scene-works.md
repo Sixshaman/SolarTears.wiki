@@ -23,7 +23,7 @@ The list of objects in the description is just a simple array:
 std::vector<SceneDescriptionObject> mSceneObjects;
 ```
 
-Where `SceneDescriptionObject` contains all the info the scene object might need — id, location, and references to the components maintained by scene subsystems (renderable mesh, animation skeleton, etc). The id is assigned in the constructor and never changed, and the location is set with the `SetLocation()` method.
+Where `SceneDescriptionObject` contains all the metadata for the scene object — the location and the references to the components maintained by scene subsystems (renderable mesh, animation skeleton, etc). The class provides the methods to change the metadata values.
 
 `SceneDescriptionObject` refers to the attached mesh (and potentially all other components) by the mesh name:
 ```cpp
@@ -51,12 +51,12 @@ SceneCameraComponent mSceneCameraComponent;
 Where `SceneCameraComponent` is defined as FOV + aspect ratio. Every scene description contains exactly one camera scene object, and creating the new scene description automatically creates it. The scene camera component is the additional data for this object.
 
 ## Creating and changing scene objects
-`SceneDescriptionObjects` can't be manually added to the scene description. Instead, `CreateEmptySceneObject()` method should be used:
+`SceneDescriptionObject`s can't be manually added to the scene description. Instead, `CreateEmptySceneObject()` method should be used:
 ```cpp
 SceneDescriptionObject& CreateEmptySceneObject();
 ```
 
-This method creates a new object with unique id and adds it to the scene description object list. It returns a reference to the newly created object.
+This method creates a new object and adds it to the scene description object list. It returns a reference to the newly created object.
 
 To obtain the camera scene object (to set its location or attach a mesh to it), call `GetCameraSceneObject()`:
 ```cpp
@@ -250,10 +250,15 @@ std::vector<RenderableSceneMaterial> mMaterialData;
 std::vector<std::wstring>            mTexturesToLoad;
 ```
 
-Finally, it stores the initial object data to be uploaded:
+It also stores the initial object data to be uploaded:
 ```cpp
-std::vector<SceneObjectLocation> mInitialStaticInstancedObjectData;
-std::vector<SceneObjectLocation> mInitialRigidObjectData;
+std::vector<SceneObjectLocation> mInitialObjectData;
+```
+
+Finally, the class calculates the total count of static and non-static object instances:
+```cpp
+uint32_t mStaticInstancedObjectCount;
+uint32_t mRigidObjectCount;
 ```
 
 The constructor of the class just takes the reference to the scene to build and saves it. After that no additional actions are needed and the `Build()` method can be called.
