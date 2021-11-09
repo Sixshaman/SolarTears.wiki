@@ -429,7 +429,7 @@ The class stores the pointer to `ModernRenderableScene`:
 ModernRenderableScene* mModernSceneToBuild;
 ```
 
-A part of the scene building process is loading the textures from files to memory. Another part is initializing the static object data buffers. `ModernRenderableSceneBuilder` stores the temporary buffers for this data:
+A part of the scene building process is loading the textures from files to memory. Another part is initializing the uniform data buffers. `ModernRenderableSceneBuilder` stores the temporary buffers to hold this data:
 ```cpp
 std::vector<std::byte> mTextureData;
 std::vector<std::byte> mStaticConstantData;
@@ -440,15 +440,15 @@ The textures in D3D12 and images in Vulkan have specific alignment requirements.
 size_t mTexturePlacementAlignment;
 ```
 
-During the build the vertex data, index data, and static constant data is uploaded to buffers residing in the same GPU-local memory. The dynamic constant data is uploaded to a different buffer. The offsets to place these buffers into corresponding memory are stored in `ModernRenderableSceneBuilder` too:
+During the build the vertex data, the index data, and the uniform data are uploaded to buffers residing in the same GPU-local memory. The dynamic uniform data is uploaded to GPU through a CPU-visible intermediate buffer. The offsets to place these buffers into corresponding memory are stored in `ModernRenderableSceneBuilder` too:
 ```cpp
 uint64_t mVertexBufferGpuMemoryOffset;
 uint64_t mIndexBufferGpuMemoryOffset;
-uint64_t mStaticConstantBufferGpuMemoryOffset;
-uint64_t mDynamicConstantBufferGpuMemoryOffset;
+uint64_t mConstantBufferGpuMemoryOffset;
+uint64_t mUploadBufferMemoryOffset;
 ```
 
-Vulkan and D3D12 both require sending the data to GPU-local memory through an intermediate buffer. Both Vulkan and D3D12 scene builders create a single intermediate buffer for all the data to upload. The offsets to the different data parts from the start of the intermediate buffer are stored in `ModernRenderableSceneBuilder`:
+In Vulkan and D3D12 the static data also requires to be uploaded through an intermediate buffer. Both Vulkan and D3D12 scene builders create a single intermediate buffer for all the static data to upload. The offsets to the different sections of the intermediate buffer are stored in `ModernRenderableSceneBuilder`:
 ```cpp
 uint64_t mIntermediateBufferVertexDataOffset;
 uint64_t mIntermediateBufferIndexDataOffset;
