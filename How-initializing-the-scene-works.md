@@ -477,9 +477,9 @@ The first step initializes the API-specific information to create the buffers in
 void InitializeBufferCreationData();
 ```
 
-This function initializes the information to create the vertex buffer, the index buffer, the static constant buffer, and the dynamic constant buffer. It also initializes the necessary offsets and sizes of these buffers in memory. The information to create each buffer is initialized separately in `CreateVertexBufferInfo()`, `CreateIndexBufferInfo()`, `CreateStaticConstantBufferInfo()`, and `CreateDynamicConstantBufferInfo()` functions, respectively.
+This function initializes the information to create the vertex buffer, the index buffer, the uniform data buffer, and the dynamic upload buffer. It also initializes the necessary offsets and sizes of these buffers in memory. The information to create each buffer is initialized separately in `CreateVertexBufferInfo()`, `CreateIndexBufferInfo()`, `CreateConstantBufferInfo()`, and `CreateUploadBufferInfo()` functions, respectively.
 
-Another thing done in this function is preparing the static constant data to upload (static object locations and materials). This data is taken from `mInitialStaticInstancedObjectData`, which was initialized during `BaseRenderableSceneBuilder::Build()`, and placed in `mStaticConstantData` with required alignment.
+Another thing done in this function is preparing the static uniform data to upload (static object locations and materials). The data is taken from `mMaterialData` and  `mInitialObjectData`, and placed in the `mStaticConstantData`. This is where the static object count in the base scene gets handy, because non-static uniform data is handled later. 
 
 ## Preparing the texture info
 The second step loads the textures from files and initializes the API-specific information to create textures. This is done in `InitializeTextureCreationData()` function:
