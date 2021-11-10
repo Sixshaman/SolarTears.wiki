@@ -500,13 +500,13 @@ void FinalizeBuffersAndTexturesCreation();
 There are only two lines in the function. One calls `FinishBufferCreation()`, which inititializes the buffers, and another calls `FinishTextureCreation()`, which initializes the textures. These functions are vastly different in the two major APIs.
 
 ## Uploading the data to the intermediate buffer
-The fourth step is responsible for creating the intermediate buffer and filling it in, which happens inside `UploadIntermediateData()` function:
+The fourth step is responsible for creating the intermediate buffer to upload static data, and filling it in. This happens inside `UploadIntermediateData()` function:
 ```cpp
 //Upload the static data to the intermediate buffer
 void UploadIntermediateData();
 ```
 
-First it calls `CreateIntermediateBuffer()` to create the buffer itself. This is an API-specific function. Second, it calculates the total size of different data to put into the buffer — vertices, indices, static constant data, and textures. Then it maps the buffer with `MapIntermediateBuffer()` function, copies the data into the appropriate offsets, and unmaps the buffer with `UnmapIntermediateBuffer()` function.
+First it calls `CreateIntermediateBuffer()` to create the buffer itself. This is an API-specific function. Second, it calculates the total size of different data to put into the buffer — vertices, indices, static uniform data, and textures. Then it maps the buffer with `MapIntermediateBuffer()` function, copies the data into the appropriate offsets, and unmaps the buffer with `UnmapIntermediateBuffer()` function.
 
 ## Intializing dynamic buffer data
 The fifth step is copying the data to dynamic buffers. This is done in `InitializeDynamicConstantData()` function:
