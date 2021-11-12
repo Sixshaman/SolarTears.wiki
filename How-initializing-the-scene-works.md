@@ -591,7 +591,7 @@ Besides initializing the texture data, the texture object itself has to be initi
 std::vector<D3D12_RESOURCE_DESC1> mSceneTextureDescs;
 ```
 
-Vulkan requires the opposite, and texture objects are created on-the-fly during loading. However, Vulkan has the concept of image views, which is absent in D3D12. The scene can only refer to image views during rendering, not the images themselves. Creating an image view requires to know the image format, and there's no way to get the format of the created image. For this reason, the format of each image is explicitly stored in Vulkan scene builder:
+Vulkan requires the opposite, and texture objects are created on-the-fly during loading. However, Vulkan has the concept of image views, which is absent in D3D12. The scene can only refer to image views during rendering, not the images themselves. Creating an image view requires to know the image format, and there's no way to get the format of an already created image. For this reason, the format of each image is explicitly stored in Vulkan scene builder:
 ```cpp
 std::vector<VkFormat> mSceneImageFormats;
 ```
@@ -603,7 +603,7 @@ Both APIs use helper libraries to load a texture from file. D3D12 scene builder 
 
 Both loaders create the texture object when loading the texure. This is fine in Vulkan — the empty texture object is exactly what we need at this moment. In D3D12 this isn't the case — the texture object gets put into commited memory instead of placed, and it returns `ID3D12Resource*` instead of `ID3D12Resource2*`. For this reason, the returned texture is only used to obtain its description with `GetDesc()` and deleted.
 
-After loading the texture, we also need to fill in subresource initialization info. Luckily for us, DDS files store the subresources explicitly, which allows the loaders to return per-subresource initialization info with loaded texture data. This returned info gets transformed into appropriate formats and saved in the scene builder subresource info arrays.
+After loading the texture, we also need to fill in subresource initialization info. Luckily for us, DDS files store the subresources explicitly, which allows the loaders to return per-subresource initialization info along with loaded texture data. This returned info gets transformed into appropriate formats and saved in the scene builder subresource info arrays.
 
 Another thing to note is the alignment of the data. D3D12 requires each mip row in the subresource data to be 256-byte aligned. The function `D3D12::RenderableSceneBuilder::LoadTextureFromFile()` handles it too, putting the data to appropriate offsets in `outTextureData`.
 
@@ -634,7 +634,7 @@ The final step in both scene builders is to send the commands to GPU to finish t
 
 The first function called is `WriteInitializationCommands()`, which records the initialization commands into a command list. In D3D12, these commands copy the data from the intermediate buffer to textures, then copy the data from the intermediate buffer to scene buffers, and then put the textures and buffers into the correct state with barriers. In Vulkan, there's also one additional step in the beginning — putting the textures into the TRANSFER_DST image layout. It's necessary because the initial layout for textures in Vulkan must be UNDEFINED.
 
-The second function, `SubmitInitializationCommands()`, calls `ExecuteCommandLists()` in D3D12 and `vkQueueSubmit` in Vulkan.
+The second function, `SubmitInitializationCommands()`, calls `ExecuteCommandLists()` in D3D12 and `vkQueueSubmit()` in Vulkan.
 
 The third function, `WaitForInitializationCommands()`, waits for the sent commands to finish.
 
