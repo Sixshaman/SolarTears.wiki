@@ -305,12 +305,12 @@ The second step of the `Build()` function is to detect instance spans. It's done
 void DetectInstanceSpans(const std::vector<NamedSceneMeshData>& sceneMeshes, std::vector<std::span<const NamedSceneMeshData>>& outInstanceSpans) const;
 ```
 
-Since `sceneMeshes` is sorted by geometry, meshes with the equal geometries are stored next to each other in the array. The function `DetectInstanceSpans()` detects such cases, creates an `std::span` of equal geometries for each one, and writes it to `outInstanceSpans`.
+Since `sceneMeshes` is sorted by geometry, meshes with equal geometries are stored next to each other in the array. The function `DetectInstanceSpans()` detects such cases, creates an `std::span` of equal geometries for each one, and writes it to `outInstanceSpans`.
 
 The algorithm is pretty simple: put a marker at the start of the `sceneMeshes`, and remember the mesh under the marker. Then go through the list, comparing each mesh to the marked one. If the mesh geometries differ, add the span from the marker to this point to the span list, and shift the marker to the current point. Repeat until the end of the list.
 
 ## Sorting instance spans
-The third step of the `Build()` function is to sort the instance spans obtained in step 2, and put them into 4 buckets: static non-instanced and instanced, and non-static non-instanced and instanced. This is done in `SortInstanceSpans() function`:
+The third step of the `Build()` function is to sort the instance spans obtained in step 2, and put them into 4 buckets: static non-instanced and instanced, and non-static non-instanced and instanced. This is done in `SortInstanceSpans()` function:
 ```cpp
 //Step 3 of filling in scene data structures
 //Sorts the instance spans as (static meshes, static instanced meshes, rigid meshes, rigid instancedMeshes)
@@ -328,7 +328,7 @@ struct InstanceSpanBuckets
 };
 ```
 
-The sorting is done with a counting sort. First, it counts the meshes of each type. After that, it initializes the bucket sizes and goes through the array again, filling the buckets in.
+The sorting is done with counting sort. First, it counts the meshes of each type. After that, it initializes the bucket sizes and goes through the array again, filling the buckets in.
 
 ## Initializing scene arrays
 The fourth step of the `Build()` function initializes `mSceneMeshes` in `mSceneToBuild`. This is done in `FillMeshLists()` function:
@@ -338,7 +338,7 @@ The fourth step of the `Build()` function initializes `mSceneMeshes` in `mSceneT
 void FillMeshLists(const std::vector<std::span<const NamedSceneMeshData>>& sortedInstanceSpans, const InstanceSpanBuckets& spanBuckets);
 ```
 
-The ith element of `mSceneMeshes` corresponds to the ith element of `sortedInstanceSpans` passed in.
+The ith element of initialized `mSceneMeshes` corresponds to the ith element of `sortedInstanceSpans` passed in.
 
 Besides initializing `mSceneMeshes`, the function also initializes the scene mesh spans: `mStaticUniqueMeshSpan` and `mNonStaticMeshSpan`. The first one corresponds to the static non-instanced bucket in the previous step. The second one corresponds to the combined remaining buckets.
 
@@ -376,9 +376,9 @@ For non-static or static instanced meshes the situation is different and two dif
 std::unordered_map<std::string_view, GeometrySubmeshRange> geometryRanges;
 ```
 
-Where `GeometrySubmeshRange` is just a triplet of (index count, first index, vertex offset). To initialize the submesh geometries, we go through the combined range of static instanced + non-static meshes. For each mesh, we go through all the submeshes as in static non-instanced pass.
+Where `GeometrySubmeshRange` is just a triplet of (index count, first index, vertex offset). To initialize the submesh geometries, we go through the range of static instanced + non-static meshes in the scene. For each mesh, we go through all the submeshes as in static non-instanced pass.
 
-Here, we check if the submesh geometry was already added to `geometryRanges`. If it was, we just initialize the submesh's `IndexCount`, `FirstIndex`, and `VertexOffset` parameters from the data already presented. If it wasn't, we add the submesh geometry to the buffer, add a new entry to `geometryRanges`, and initialize the submesh geometry range.
+Here, we check if the submesh geometry was already added to `geometryRanges`. If it was, we just initialize the submesh's `IndexCount`, `FirstIndex`, and `VertexOffset` parameters from the data already present. If it wasn't, we add the submesh geometry to the buffer, add a new entry to `geometryRanges`, and initialize the submesh geometry range.
 
 ## Building scene materials
 The sixth step of `Build()` is building the materials list and assigning the material indices to the submeshes. The function responsible for it is `AssignSubmeshMaterials()`:
@@ -388,7 +388,7 @@ The sixth step of `Build()` is building the materials list and assigning the mat
 void AssignSubmeshMaterials(const std::unordered_map<std::string, RenderableSceneMaterialData>& descriptionMaterials, const std::vector<std::span<const NamedSceneMeshData>>& meshInstanceSpans);
 ```
 
-For single-instance meshes, we can reuse the materials. If two submeshes refer to the same material, we can store one copy of the material and set the same `MaterialIndex` for these two submeshes. Unfortunately, we can't do it for multiple-instance meshes, because the material for the instance is accessed with `MaterialIndex + InstanceId`. In other words, if a mesh has N instances, the `MaterialIndex` of its submeshes actually describes a range in the material list of size N. This range may or may not be unique; to simplify the case, the instanced submeshes always store unique copies of its materials.
+For single-instance meshes, we can reuse the materials. If two submeshes refer to the same material, we can store one copy of the material and set the same `MaterialIndex` for these two submeshes. Unfortunately, we can't do it for multiple-instance meshes, because the material for the instance is accessed with `MaterialIndex + InstanceId`. In other words, if a mesh has N instances, the `MaterialIndex` of its submeshes actually describes a range in the material list of size N. This range may or may not be unique; to simplify the case, the instanced submeshes always store copies of their materials.
 
 First, the function allocates two hash tables — one for materials and one for textures. These tables are needed to reuse the materials for single-instance meshes and to reuse the textures, if the same one is encountered multiple times. Each encountered texture gets assigned an ID, which is stored as a value for each texture in the texture hash table.
 
@@ -406,7 +406,7 @@ The seventh step of the `Build()` function is to fill in the object data buffer 
 void FillInitialObjectData(const std::vector<std::span<const NamedSceneMeshData>>& meshInstanceSpans, const std::unordered_map<std::string_view, SceneObjectLocation>& sceneMeshInitialLocations);
 ```
 
-The function goes through all non-static meshes in the scene, and for each mesh it goes through all its instances. The initial location for the instance is put into `PerObjectDataIndex + instance index` position of `mInitialObjectData`.
+The function goes through all static instanced and non-static meshes in the scene, and for each mesh it goes through all its instances. The initial location for the instance is put into `PerObjectDataIndex + instance index` position of `mInitialObjectData`.
 
 ## Assigning renderable object handles
 The eighth and final step of `Build()` is returning `RenderableSceneObjectHandle` for each mesh passed in the description. The function `AssignMeshHandles()` does it:
@@ -422,7 +422,7 @@ The function goes through all meshes in the scene. For each mesh, it goes throug
 
 
 # ModernRenderableSceneBuilder
-The class `ModernRenderableSceneBuilder` initializes common scene rendering data for modern APIs. Most of its functions are virtual, because they the initialization works differently in Vulkan and D3D12. However, the order of initialization is generally the same for both API, and the main `Bake()` function is non-virtual.
+The class `ModernRenderableSceneBuilder` initializes common scene rendering data for modern APIs. Most of its functions are virtual, because the initialization works differently in Vulkan and D3D12. However, the order of initialization is generally the same for both API, and the main `Bake()` function is non-virtual.
 
 The class stores the pointer to `ModernRenderableScene`:
 ```cpp
@@ -435,7 +435,7 @@ std::vector<std::byte> mTextureData;
 std::vector<std::byte> mStaticConstantData;
 ```
 
-The textures in D3D12 and images in Vulkan have specific alignment requirements. For this reason, `ModernRenderableSceneBuilder` also stores the texture alignment:
+The textures in D3D12 and images in Vulkan have specific alignment requirements. For this reason, `ModernRenderableSceneBuilder` stores the texture alignment:
 ```cpp
 size_t mTexturePlacementAlignment;
 ```
@@ -479,7 +479,7 @@ void InitializeBufferCreationData();
 
 This function initializes the information to create the vertex buffer, the index buffer, the uniform data buffer, and the dynamic upload buffer. It also initializes the necessary offsets and sizes of these buffers in memory. The information to create each buffer is initialized separately in `CreateVertexBufferInfo()`, `CreateIndexBufferInfo()`, `CreateConstantBufferInfo()`, and `CreateUploadBufferInfo()` functions, respectively.
 
-Another thing done in this function is preparing the static uniform data to upload (static object locations and materials). The data is taken from `mMaterialData` and  `mInitialObjectData`, and placed in the `mStaticConstantData`. This is where the static object count in the base scene gets handy, because non-static uniform data is handled later. 
+Another thing done in this function is preparing the static uniform data to upload (static object locations and materials). The data is taken from `mMaterialData` and  `mInitialObjectData`, and placed in `mStaticConstantData`. This is where the static object count in the base scene gets handy. 
 
 ## Preparing the texture info
 The second step loads the textures from files and initializes the API-specific information to create textures. This is done in `InitializeTextureCreationData()` function:
@@ -561,7 +561,7 @@ Textures are stored in GPU memory differently from buffers. The exact details ar
 
 In both APIs, the textures are divided into subresources. Each texture array slice, mip level, and plane (for multi-planar textures) is a different subresource. When initializing the texture data, each subresource should be initialized separately.
 
-To initialize a texture in D3D12, `CopyTextureRegion()` command is used. It copies the data from a given `D3D12_PLACED_SUBRESOURCE_FOOTPRINT`, which describes the subresource data in the buffer, to a subresource with given index. Because of that, D3D12 scene builder stores all the subresource footprints for all subresources to be initialized:
+To initialize a texture in D3D12, `CopyTextureRegion()` command is used. It copies the data from a given `D3D12_PLACED_SUBRESOURCE_FOOTPRINT`, which describes the subresource data in the buffer, to a subresource with given index. D3D12 scene builder stores all the subresource footprints for all subresources to be initialized:
 ```cpp
 //D3D12::RenderableSceneBuilder
 std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> mSceneTextureSubresourceFootprints;
@@ -569,7 +569,7 @@ std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> mSceneTextureSubresourceFootprin
 
 These footprinits refer to the locations in the intermediate buffer that stores the data for the subresources to initialize.
 
-In Vulkan, `vkCmdCopyBufferToImage` is used to initialize multiple subresources in a texture. Each subresource initialization is described by a `VkBufferImageCopy` structure. Vulkan scene builder stores all instances of this structure needed to initialize the texture subresources in the scene:
+In Vulkan, `vkCmdCopyBufferToImage` is used to initialize multiple subresources in a texture. Each subresource initialization is described by a `VkBufferImageCopy` structure. Vulkan scene builder stores all instances of this structure needed to initialize the texture subresources:
 ```cpp
 //Vulkan::RenderableSceneBuilder
 std::vector<VkBufferImageCopy> mSceneImageCopyInfos;
@@ -591,7 +591,7 @@ Besides initializing the texture data, the texture object itself has to be initi
 std::vector<D3D12_RESOURCE_DESC1> mSceneTextureDescs;
 ```
 
-Vulkan requires the opposite, and texture objects can be created on-the-fly during loading. However, Vulkan has the concept of image views, which is absent in D3D12. The scene can only refer to image views during rendering, not the images themselves. Creating an image view requires to know the image format, and there's no way to get the format of the created image. For this reason, the format of each image is explicitly stored in Vulkan scene builder:
+Vulkan requires the opposite, and texture objects are created on-the-fly during loading. However, Vulkan has the concept of image views, which is absent in D3D12. The scene can only refer to image views during rendering, not the images themselves. Creating an image view requires to know the image format, and there's no way to get the format of the created image. For this reason, the format of each image is explicitly stored in Vulkan scene builder:
 ```cpp
 std::vector<VkFormat> mSceneImageFormats;
 ```
