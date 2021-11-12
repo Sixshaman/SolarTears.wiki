@@ -508,16 +508,16 @@ void UploadIntermediateData();
 
 First it calls `CreateIntermediateBuffer()` to create the buffer itself. This is an API-specific function. Second, it calculates the total size of different data to put into the buffer — vertices, indices, static uniform data, and textures. Then it maps the buffer with `MapIntermediateBuffer()` function, copies the data into the appropriate offsets, and unmaps the buffer with `UnmapIntermediateBuffer()` function.
 
-## Intializing dynamic buffer data
-The fifth step is copying the data to dynamic buffers. This is done in `InitializeDynamicConstantData()` function:
+## Intializing upload buffer
+The fifth step is initializing the buffer to upload the dynamic data to GPU. This is done in `InitializeUploadBuffer()` function:
 ```cpp
-//Upload the dynamic data to CPU-visible buffer
-void InitializeDynamicConstantData();
+//Initialize the CPU-visible buffer for dynamic data
+void InitializeUploadBuffer();
 ```
 
-First if calls API-specific `MapDynamicConstantBuffer()` function and stores the returned pointer in `ModernRenderableScene::mSceneConstantDataBufferPointer`. This pointer is going to be mapped persistently and never change.
+First if calls API-specific `MapUploadBuffer()` function and stores the returned pointer in `ModernRenderableScene::mSceneUploadDataBufferPointer`. This pointer is going to be mapped persistently and never change.
 
-After that it initializes everything needed for object update algorithm. I.e. it allocates the storage for all helper buffers for data updating and puts the terminating {-1, -1} to the end of `mPrevFrameRigidMeshUpdates`. Finally, it gathers all initial object data from `mInitialRigidObjectData` and calls `UpdateRigidSceneObjects()` to send the data to the correct locations in memory.
+After that the function initializes everything needed for object update algorithm. I.e. it allocates the storage for all helper buffers for data updating and puts the terminating {-1, -1} to the end of `mPrevFrameRigidMeshUpdates`. Finally, it gathers all initial object data from `mInitialRigidObjectData` and calls `UpdateRigidSceneObjects()` to send the data to the correct locations in memory.
 
 ## GPU-side initialization
 The final step of scene baking is sending the upload commands to the GPU. This is done in `HandleUploadCommands()` function:
@@ -541,18 +541,18 @@ RenderableScene* mVulkanSceneToBuild;
 ```
 
 ## API-specific buffer creation
-The approach to creating the resources is very different in two major APIs. In D3D12, the memory for the resources is allocated first and the resource objects are created after. In Vulkan, it's the other way around. In practice, it means that to allocate buffers in D3D12, `D3D12_RESOURCE_DESC` objects must be available to acquire the amount of necessary memory for the buffers. In Vulkan, it's `VkBuffer` objects themselves.
+The approach to creating the resources is very different in two major APIs. In D3D12, the memory for the resources is allocated first and the resource objects are created after. In Vulkan, it's the other way around. In practice it means that to allocate buffers in D3D12, `D3D12_RESOURCE_DESC` objects must be available to acquire the amount of necessary memory for the buffers. In Vulkan, it's `VkBuffer` objects themselves.
 
 For this reason, `D3D12::RenderableSceneBuilder` stores the resource descriptions for the buffer objects:
 ```cpp
 //D3D12::RenderableSceneBuilder
 D3D12_RESOURCE_DESC1 mVertexBufferDesc;
 D3D12_RESOURCE_DESC1 mIndexBufferDesc;
-D3D12_RESOURCE_DESC1 mStaticConstantBufferDesc;
-D3D12_RESOURCE_DESC1 mDynamicConstantBufferDesc;
+D3D12_RESOURCE_DESC1 mConstantBufferDesc;
+D3D12_RESOURCE_DESC1 mUploadBufferDesc;
 ```
 
-These descriptions are initialized in the constructor with the default values. The calls to `Create*BufferInfo()` in the first step of `ModernRenderableSceneBuilder::Bake()` simply initialize the `Width` parameter of the descriptions.
+The constructor initializes these descriptions with the default values. The calls to `Create*BufferInfo()` in the first step of `ModernRenderableSceneBuilder::Bake()` initialize the `Width` parameter of the descriptions.
 
 On the other hand, `Vulkan::RenderableSceneBuilder` doesn't store any creation data. The `Create*BufferInfo()` in this class directly create the corresponding buffer objects in `mVulkanSceneToBuild`, with everything except memory initialized.
 
@@ -627,12 +627,12 @@ VkDeviceMemory mIntermediateBufferMemory;
 
 The function `CreateIntermediateBuffer()` creates this buffer and allocates the memory for it. The function `MapIntermediateBuffer()` maps the whole buffer contents to RAM and returns the pointer to the mapped memory. The function `UnmapIntermediateBuffer()` unmaps the buffer contents.
 
-A different function is `MapDynamicConstantBuffer()`. This function maps the dynamic uniform data buffer to RAM. Unlike the intermediate buffer case, there's no unmapping counterpart, because this buffer is mapped persistently.
+A different function is `MapUploadBuffer()`. This function maps the dynamic upload buffer to RAM. Unlike the intermediate buffer case, there's no unmapping counterpart, because this buffer is mapped persistently.
 
 ## API-specific initialization command submitting
 The final step in both scene builders is to send the commands to GPU to finish the resource initialization.
 
-The first function called is `WriteInitializationCommands()`, which records the initialization commands into a command list. In D3D12, these commands are copying the data from the intermediate buffer to textures, copying the data from the intermediate buffer to scene buffers, and putting the textures and buffers into the correct state with barriers. In Vulkan, there's also one additional step in the beginning — putting the textures into the TRANSFER_DST image layout. It's necessary because the initial layout for textures in Vulkan must be UNDEFINED.
+The first function called is `WriteInitializationCommands()`, which records the initialization commands into a command list. In D3D12, these commands copy the data from the intermediate buffer to textures, then copy the data from the intermediate buffer to scene buffers, and then put the textures and buffers into the correct state with barriers. In Vulkan, there's also one additional step in the beginning — putting the textures into the TRANSFER_DST image layout. It's necessary because the initial layout for textures in Vulkan must be UNDEFINED.
 
 The second function, `SubmitInitializationCommands()`, calls `ExecuteCommandLists()` in D3D12 and `vkQueueSubmit` in Vulkan.
 
