@@ -48,7 +48,7 @@ Returning to `SceneDescription`, I mentioned special scene objects. For now the 
 SceneCameraComponent mSceneCameraComponent;
 ```
 
-Where `SceneCameraComponent` is defined as FOV + aspect ratio. Every scene description contains exactly one camera scene object, and creating the new scene description automatically creates it. The scene camera component is the additional data for this object.
+Where `SceneCameraComponent` is defined as FOV + aspect ratio. Every scene description contains exactly one camera scene object, and creating a new scene description automatically creates the object for camera. The scene camera component is the additional data for this object.
 
 ## Creating and changing scene objects
 `SceneDescriptionObject`s can't be manually added to the scene description. Instead, `CreateEmptySceneObject()` method should be used:
@@ -90,7 +90,7 @@ The method itself does 4 things:
 Nothing less, nothing more.
 
 # RenderableSceneDescription
-The class `RenderableSceneDescription` describes everything renderable in the scene. It binds together all renderable objects with assignable names. Each renderable object refers to one or multiple assets, also by name.
+The class `RenderableSceneDescription` describes everything renderable in the scene. It binds together all renderable objects using assignable names. Each renderable object refers to one or multiple assets, also by name.
 
 The main objects are meshes, which consist of multiple submeshes. Each submesh refers to a single geometry and a single material:
 ```cpp
