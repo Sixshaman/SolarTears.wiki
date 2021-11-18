@@ -198,14 +198,18 @@ Both D3D12 and Vulkan extend the base pass classes for all pass type. I.e. there
 Both APIs also define a generic `RenderPass` interface, with common methods for all passes within a given API. This interface defines an abstract `RecordExecution()` function, which is used to record the pass during frame graph traversal:
 ```cpp
 //D3D12::RenderPass
-virtual void RecordExecution(ID3D12GraphicsCommandList6* commandList, const RenderableScene* scene, const FrameGraphConfig& frameGraphConfig, uint32_t frameResourceIndex) const = 0;
+virtual void RecordExecution(ID3D12GraphicsCommandList6* commandList, const RenderableScene* scene, const FrameGraphConfig& frameGraphConfig) const = 0;
 
 //Vulkan::RenderPass
-virtual void RecordExecution(VkCommandBuffer commandBuffer, const RenderableScene* scene, const FrameGraphConfig& frameGraphConfig, uint32_t frameResourceIndex) const = 0;
+virtual void RecordExecution(VkCommandBuffer commandBuffer, const RenderableScene* scene, const FrameGraphConfig& frameGraphConfig) const = 0;
 ```
 
-In both cases, the function takes a command list to record the pass, the reference to the scene, the frame graph config, and the index of the frame in flight.
+In both cases, the function takes a command list to record the pass, the reference to the scene, and the frame graph config.
 
-The reference to the scene is only needed for some passes that access the scene data — G-Buffer, visibility buffer, shadows, depth prepass, etc. The frame in flight is only needed in these passes since it only influences the dynamic scene resources.
+The reference to the scene is only needed for passes that access the scene data — G-Buffer, visibility buffer, shadows, depth prepass, etc. The frame graph config contains all settings that passes might need, including viewport size.
+
+For example:
+— `RecordExecution()` in G-Buffer generation pass sets up viewports and attachments, then renders all static unique scene objects with `RenderableScene::DrawStaticObjects()`, then renders all other scene objects with `RenderableScene::DrawNonStaticObjects()`;
+— `RecordExecution()` in image copying pass copies the data from one texture to another with `CopyTextureRegion()` (D3D12) and `vkCmdCopyImage()` (Vulkan).
 
 To be continued...
