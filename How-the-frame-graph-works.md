@@ -208,8 +208,8 @@ In both cases, the function takes a command list to record the pass, the referen
 
 The reference to the scene is only needed for passes that access the scene data — G-Buffer, visibility buffer, shadows, depth prepass, etc. The frame graph config contains all settings that passes might need, including viewport size.
 
-For example:
-— `RecordExecution()` in G-Buffer generation pass sets up viewports and attachments, then renders all static unique scene objects with `RenderableScene::DrawStaticObjects()`, then renders all other scene objects with `RenderableScene::DrawNonStaticObjects()`;
-— `RecordExecution()` in image copying pass copies the data from one texture to another with `CopyTextureRegion()` (D3D12) and `vkCmdCopyImage()` (Vulkan).
+For example:  
+— `RecordExecution()` in G-Buffer generation pass sets up viewports and attachments, then renders all static unique scene objects with `RenderableScene::DrawStaticObjects()`, then renders all other scene objects with `RenderableScene::DrawNonStaticObjects()`;  
+— `RecordExecution()` in image copying pass copies the data from one texture to another with `CopyTextureRegion()` (D3D12) and `vkCmdCopyImage()` (Vulkan).  
 
 To be continued...
