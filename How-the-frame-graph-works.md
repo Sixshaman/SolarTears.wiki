@@ -168,6 +168,36 @@ As said in `ModernFrameGraph` part, the passes are stored in a flat linear list,
 
 The constructors of both frame graphs take the frame graph config and the references to device queue and command buffer interfaces. These references are saved to be used in traversal.
 
+## API-specific descriptor storage
+In both D3D12 and Vulkan, the resources are accessed via descriptors. But the way the descriptors are handled is vastly different between the two APIs.
+
+D3D12 frame graph requires a single descriptor heap for all SRV, UAV and CBV resources across the entire engine. This heap is managed by another class, and a chunk of it is dedicated for the frame graph. D3D12 frame graph stores the start address in the heap for the frame graph descriptors:
+```cpp
+//D3D12::FrameGraph
+D3D12_GPU_DESCRIPTOR_HANDLE mFrameGraphDescriptorStart; //The start of pass descriptor data
+```
+
+If this heap gets destroyed, all descriptors will be lost. To avoid this scenario, D3D12 frame graph stores copies of all descriptors in non-shader visible heap:
+```cpp
+//D3D12::FrameGraph
+wil::com_ptr_nothrow<ID3D12DescriptorHeap> mSrvUavDescriptorHeap; //Have a non-shader-visible heap to store the descriptors, in case scene gets recreated and the shader-visible heap gets destroyed
+```
+
+D3D12 frame graph also stores two other non-shader visible heaps for RTV and DSV resources:
+```cpp
+//D3D12::FrameGraph
+wil::com_ptr_nothrow<ID3D12DescriptorHeap> mRtvDescriptorHeap;
+wil::com_ptr_nothrow<ID3D12DescriptorHeap> mDsvDescriptorHeap;
+```
+
+In Vulkan there's no concept of a descriptor heap. Instead, all descriptors have to be grouped into descriptor sets. To avoid allocating separate memory for each pass, all descriptor sets used by Vulkan render passes are stored in the single large pool:
+```cpp
+//Vulkan::FrameGraph
+std::vector<VkDescriptorSet> mDescriptorSets;
+```
+
+Each render pass in Vulkan refers to a range in this pool. These ranges store the pass-specific descriptors.
+
 ## Frame graph traversal
 Both `D3D12::FrameGraph` and `Vulkan::FrameGraph` define the `Traverse()` function, which executes the traversal. The passes are recorded in parallel, using `ThreadPool`.
 
@@ -192,7 +222,7 @@ Each API-specific frame graph defines helper functions for begginning and ending
 
 Each API-specific frame graph also defines a helper function to record the passes within a dependency level. The function iterates through all per-frame pass spans for the given dependency level. For each per-frame span, the function chooses the `RenderPass` for the current frame with `CalcPassIndex`. Then it records before-pass barriers, the pass itself, and after-pass barriers to the given command list.
 
-# API-specific render passes
+## API-specific render passes
 Both D3D12 and Vulkan extend the base pass classes for all pass types. I.e. there's both `D3D12::GBufferPass` and `Vulkan::GBufferPass` for `GBufferPassBase`, `D3D12::CopyImagePass` and `Vulkan::CopyImagePass` for `CopyImagePassBase`, and so on.
 
 Both APIs also define a generic `RenderPass` interface, with common methods for all passes within a given API. This interface defines an abstract `RecordExecution()` function, which is used to record the pass during frame graph traversal:
@@ -209,7 +239,5 @@ In both cases, the function takes a command list to record the pass, the referen
 The reference to the scene is only needed for passes that access the scene data — G-Buffer, visibility buffer, shadows, depth prepass, etc. The frame graph config contains all settings that passes might need, including viewport size.
 
 For example:  
-— `RecordExecution()` in G-Buffer generation pass sets up viewports and attachments, then renders all static unique scene objects with `RenderableScene::DrawStaticObjects()`, then renders all other scene objects with `RenderableScene::DrawNonStaticObjects()`;  
-— `RecordExecution()` in image copying pass copies the data from one texture to another with `CopyTextureRegion()` (D3D12) and `vkCmdCopyImage()` (Vulkan).  
-
-To be continued...
+— `RecordExecution()` in G-Buffer generate pass sets up viewports and attachments, then renders all static unique scene objects with `RenderableScene::DrawStaticObjects()`, then renders all other scene objects with `RenderableScene::DrawNonStaticObjects()`;  
+— `RecordExecution()` in image copy pass copies the data from one texture to another with `CopyTextureRegion()` (D3D12) and `vkCmdCopyImage()` (Vulkan).  
