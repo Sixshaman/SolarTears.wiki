@@ -242,5 +242,15 @@ For example:
 — `RecordExecution()` in G-Buffer generate pass sets up viewports and attachments, then renders all static unique scene objects with `RenderableScene::DrawStaticObjects()`, then renders all other scene objects with `RenderableScene::DrawNonStaticObjects()`;  
 — `RecordExecution()` in image copy pass copies the data from one texture to another with `CopyTextureRegion()` (D3D12) and `vkCmdCopyImage()` (Vulkan).
 
-# D3D12 frame graph details
-To be continued...
+## D3D12 frame graph and render pass details
+Typically, D3D12 passes store the root signature, the pipelines used by the pass and the root signatures used by the pass. These objects get initialized in the pass constructor. The passes also store the descriptor tables used.
+
+D3D12 render passes also have an additional method for getting the first pipeline used by the pass:
+```cpp
+virtual ID3D12PipelineState* FirstPipeline() const = 0;
+```
+
+This method is used to set the pipeline with `ID3D12GraphicsCommandList::Reset()`.
+
+## Vulkan frame graph and render pass details
+The frame graph in Vulkan is a bit more complex than in D3D12.
