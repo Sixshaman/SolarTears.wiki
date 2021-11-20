@@ -240,4 +240,7 @@ The reference to the scene is only needed for passes that access the scene data 
 
 For example:  
 — `RecordExecution()` in G-Buffer generate pass sets up viewports and attachments, then renders all static unique scene objects with `RenderableScene::DrawStaticObjects()`, then renders all other scene objects with `RenderableScene::DrawNonStaticObjects()`;  
-— `RecordExecution()` in image copy pass copies the data from one texture to another with `CopyTextureRegion()` (D3D12) and `vkCmdCopyImage()` (Vulkan).  
+— `RecordExecution()` in image copy pass copies the data from one texture to another with `CopyTextureRegion()` (D3D12) and `vkCmdCopyImage()` (Vulkan).
+
+# D3D12 frame graph details
+To be continued...
