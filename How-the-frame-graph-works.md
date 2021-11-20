@@ -168,7 +168,7 @@ As said in `ModernFrameGraph` part, the passes are stored in a flat linear list,
 
 The constructors of both frame graphs take the frame graph config and the references to device queue and command buffer interfaces. These references are saved to be used in traversal.
 
-# Frame graph traversal
+## Frame graph traversal
 Both `D3D12::FrameGraph` and `Vulkan::FrameGraph` define the `Traverse()` function, which executes the traversal. The passes are recorded in parallel, using `ThreadPool`.
 
 For each dependency level span, a new job is added to the thread pool. The job is to begin the per-thread command list, record the passes, end the command list, and signal the waitable object to notify that job has finished. The waitable object is implemented with `std::latch`, because it's faster than a list of `std::future`s and much faster than Win32's `WaitForMultipleObjects()`.
@@ -192,8 +192,8 @@ Each API-specific frame graph defines helper functions for begginning and ending
 
 Each API-specific frame graph also defines a helper function to record the passes within a dependency level. The function iterates through all per-frame pass spans for the given dependency level. For each per-frame span, the function chooses the `RenderPass` for the current frame with `CalcPassIndex`. Then it records before-pass barriers, the pass itself, and after-pass barriers to the given command list.
 
-# API-specific passes
-Both D3D12 and Vulkan extend the base pass classes for all pass type. I.e. there's both `D3D12::GBufferPass` and `Vulkan::GBufferPass` for `GBufferPassBase`, `D3D12::CopyImagePass` and `Vulkan::CopyImagePass` for `CopyImagePassBase`, and so on.
+# API-specific render passes
+Both D3D12 and Vulkan extend the base pass classes for all pass types. I.e. there's both `D3D12::GBufferPass` and `Vulkan::GBufferPass` for `GBufferPassBase`, `D3D12::CopyImagePass` and `Vulkan::CopyImagePass` for `CopyImagePassBase`, and so on.
 
 Both APIs also define a generic `RenderPass` interface, with common methods for all passes within a given API. This interface defines an abstract `RecordExecution()` function, which is used to record the pass during frame graph traversal:
 ```cpp
