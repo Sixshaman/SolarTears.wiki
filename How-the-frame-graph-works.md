@@ -252,5 +252,23 @@ virtual ID3D12PipelineState* FirstPipeline() const = 0;
 
 This method is used to set the pipeline with `ID3D12GraphicsCommandList::Reset()`.
 
+The traversal in the D3D12 frame graph isn't different from what was described in the general case.
+
 ## Vulkan frame graph and render pass details
-The frame graph in Vulkan is a bit more complex than in D3D12.
+The frame graph traversal in Vulkan is more complex than in D3D12. 
+
+Since graphics queue and present queue in Vulkan can differ, we cannot assume that `PRESENT_SRC` barriers for swapchain images are executed on the graphics queue. Because of that, the `Traverse()` function in Vulkan frame graph is split onto 3 steps:
+— Acquire pass (recording the `PRESENT_SRC -> ...` barrier on the present queue);
+— Graphics passes (normal rendering);
+— Present pass (recording the `... -> PRESENT_SRC` barrier on the present queue).
+
+Each step synchronizes with the next one using a semaphore. These semaphores are stored in the Vulkan frame graph, one per step and per frame in flight:
+```cpp
+VkSemaphore mAcquireSemaphores[Utils::InFlightFrameCount];
+VkSemaphore mGraphicsSemaphores[Utils::InFlightFrameCount];
+VkSemaphore mPresentSemaphores[Utils::InFlightFrameCount];
+```
+
+The last semaphore activated by the traversal is returned in `outPostTraverseSemaphore` parameter of the `Traverse()` function.
+
+To be continued...
