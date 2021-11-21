@@ -271,4 +271,4 @@ VkSemaphore mPresentSemaphores[Utils::InFlightFrameCount];
 
 The last semaphore activated by the traversal is returned in `outPostTraverseSemaphore` parameter of the `Traverse()` function.
 
-To be continued...
+A typical Vulkan render pass stores `VkPipeline` and `VkPipelineLayout` objects needed for pass recording, and all related `VkRenderPass` and `VkFramebuffer` objects. These objects get initialized in the pass constructor. The pass also stores a span from the frame graph pool of descriptors, that contains all the descriptors for the pass.
