@@ -1,37 +1,37 @@
-A *frame graph* is a way to organize rendering process. The idea is to encapsulate each step of rendering a frame in a single pass. Each pass reads from some resources and writes to some resources, and all of the passes are connected in the programmer-chosen order. This allows to think about the rendering both in low-level (inside a pass) and high-level (connecting the passes). Besides that, it allows to efficiently record pass rendering in several threads. All cool kids use frame graphs.
+A *frame graph* is a way to organize rendering process. The idea is to encapsulate each step of rendering a frame in a single pass. Each pass reads from some resources and writes to some resources, and all of the passes are connected in the programmer-chosen order. This lets the programmer think about the rendering both in low-level (inside a pass) and high-level (connecting the passes) terms. Besides that, it allows for efficient multithreading of pass recording. All cool kids use frame graphs.
 
 # Render passes
-The core part of the frame graph is a render pass. A pass defines the inputs, the outputs, and the operation transforming the input data into the output data. Some examples of passes:  
-— G-buffer generating pass has no inputs and three outputs (colors, normals, depths). Its operation is rendering the colors to the first output, normals to the second and depths to the third;  
+The core part of the frame graph is a render pass. A pass defines the inputs, the outputs, and the operation transforming the input data into the output data. Some examples of passes are:  
+— G-buffer generating pass has no inputs and three outputs (colors, normals, depths). Its operation is writing the colors to the first output, normals to the second one and depths to the third one;  
 — Blur pass has one input and one output. The operation is blurring the input image and writing the result to the output;  
 — SSAO pass has two inputs (normals and depths) and one output. The operation is reading the normals and depths from the inputs, calculating SSAO factor and writing it to the output.  
 
 The outputs of one pass can be set as inputs of another pass. This is called _connecting_ the passes. If there are no cycles in the frame graph (the output of a later pass is never used as an input of earlier pass), then the passes form a _Directed Acyclic Graph (DAG)._
 
-In SolarTears, the different passes are stored in Rendering/Common/FrameGraph/Passes/. Each pass defines the input resources and the output resources. Each resource has a `static` per-pass integer ID, defined in `PassSubresourceId` in each pass. The pass declares which of these ids are inputs and which ones are outputs, by defining `static` arrays `ReadSubresourceIds` and `WriteSubresourceIds`.
+In SolarTears, the passes implemented in the engine are stored in `Rendering/Common/FrameGraph/Passes/`. Each pass defines the input resources and the output resources. Each resource has a `static` per-pass integer ID, defined in `PassSubresourceId` member of each pass class. The pass declares which of these resources are inputs and which ones are outputs, by defining `static` arrays `ReadSubresourceIds` and `WriteSubresourceIds`.
 
 For example:  
-— G-Buffer generate pass defines three values in `PassSubresourceId`: `ColorBuffer` for colors, `NormalBuffer` for normals, and `DepthBuffer` for depths. It defines a static array `WriteSubresourceIds` with all three values.
+— G-Buffer generate pass defines three values in `PassSubresourceId`: `ColorBuffer` for colors, `NormalBuffer` for normals, and `DepthBuffer` for depths. It defines a static array `WriteSubresourceIds` with all three values;  
 — Image copy pass defines two values in `PassSubresourceId`: `SrcImage` for input, and `DstImage` for output. It defines a static array `ReadSubresourceIds`, containing `SrcImage`, and a static array `WriteSubresourceIds`, containing `DstImage`.
 
-Each pass also declares its type, by defining a `static` value of `RenderPassType`. G-buffer generating pass defines its type as `RenderPassType::GBufferGenerate`, copy pass defines its type as `RenderPassType::CopyImage`, and so on.
+Each pass also declares a unique type, by defining a `static` value of `RenderPassType`. G-buffer generate pass defines its type as `RenderPassType::GBufferGenerate`, copy pass defines its type as `RenderPassType::CopyImage`, and so on.
 
-For declarative rendering purposes, each subresource ID in a pass also has a string name. Each pass defines a `static` method `GetSubresourceStringId()`, which returns the string subresource id from the integer ID.
+For declarative rendering purposes, each subresource ID in a pass also has a string name. Each pass defines a `static` method `GetSubresourceStringId()`, which returns the string subresource id from the integer id.
 
-At the end of the rendering process it's usually needed to present the result on screen. SolarTears defines the _present pass_, which has the backbuffer as an input and doesn't have any outputs. The present pass is special in a lot of ways that will be discussed later.
+At the end of the rendering process it's usually needed to present the result on screen. SolarTears defines a _present pass_, which has the backbuffer as an input and doesn't have any outputs. The present pass is special in a lot of ways that will be discussed later.
 
 ## Dependency levels
 In most cases, the passes can be divided into groups, where the passes in one group don't depend on each other:
 ![image](https://user-images.githubusercontent.com/8112274/139436046-92e8ddaf-14cc-4199-9a15-c7ae4cd68715.png)
 
-These groups are called _dependency levels_. Recording the commands for separate dependency levels can be done independently to different command lists, and then these command lists are executed in the dependency level order. For example, if there are 4 dependency levels in the frame graph, we can allocate 3 threads for the first 3 levels and record the last one in the main thread.
+These groups are called _dependency levels_. Recording the commands for separate dependency levels is done independently into separate command lists, and then these command lists are submitted in the dependency level order. For example, if there are 4 dependency levels in the frame graph, we allocate 3 threads for the first 3 levels and record the last one in the main thread.
 
 ## Multi-frame passes
-Some passes switch resources on a per-frame basis. For example, algorithms such as TAA use the data from the previous frame. Each frame the previous frame data gets swapped with the current frame data.
+Some passes switch resources on per-frame basis. For example, algorithms such as TAA use the data from the previous frame, and each frame the previous frame data is swapped with the current frame data.
 
 This presents a problem. If an input of a pass switches every frame, the output of the connected previous pass should switch every frame too. This requires either updating the inputs and outputs of passes every frame, or storing a copy of each pass for each per-frame input and output combination.
 
-SolarTears adopts the second approach. The reason is that render passes are considered inseparable from their inputs and outputs. Thus, for each different per-frame input and output combination, a new render pass object is created. During rendering, the correct one is chosen every frame.
+SolarTears adopts the second approach. The reason is that render passes are considered inseparable from their inputs and outputs. Thus, a new render pass object is created for each different per-frame input and output combination. During rendering, the correct one is chosen every frame.
 
 Because the backbuffer is a multi-frame resource, the present pass is multi-frame too. But there's a problem — in Vulkan or DirectComposition, the swapchain images can be acquired out-of-order. I.e. after backbuffer#3 we render to backbuffer#1, then to backbuffer#0, and so on. This affects choosing the pass, so `RenderPassFrameSwapType` enumeration is used to distinguish the cases:
 ```cpp
@@ -64,7 +64,7 @@ Besides the input and output images, render passes depend on additional informat
 
 Each pass requests the necessary settings from the config during frame graph build.
 
-Currently, the only setting `FrameGraphConfig` defines is viewport size:
+Currently, the only setting `FrameGraphConfig` defines is the viewport size:
 ```cpp
 //FrameGraphConfig.hpp
 
@@ -82,6 +82,7 @@ The class stores the config of the frame graph:
 FrameGraphConfig mFrameGraphConfig;
 ```
 
+## Multi-frame pass storage
 Each API-specific frame graph stores the list of render passes. Each pass can have several per-frame copies, which are stored linearly in the list. `ModernFrameGraph` stores a frame span for each of the passes:
 ```cpp
 std::vector<PassFrameSpan> mFrameSpansPerRenderPass;
@@ -106,6 +107,7 @@ uint32_t CalcPassIndex(const PassFrameSpan& passFrameSpan, uint32_t swapchainIma
 
 This function returns flat linear pass index corresponding to either given backbuffer index or linear frame index in the given frame span.
 
+## Dependency level storage
 `ModernFrameGraph` also stores the list of dependency level spans:
 ```cpp
 std::vector<Span<uint32_t>> mGraphicsPassSpansPerDependencyLevel;
@@ -113,6 +115,7 @@ std::vector<Span<uint32_t>> mGraphicsPassSpansPerDependencyLevel;
 
 Each element in `mGraphicsPassSpansPerDependencyLevel` is a range in `mFrameSpansPerRenderPass` for the corresponding dependency level.
 
+## Barrier storage
 Both API-specific frame graphs store the list of all resource barriers needed during traversal. To get the barriers relative to the given pass, `ModernFrameGraph` stores the list of per-pass barrier spans:
 ```cpp
 //Resource barrier spans. The ith element refers to barrier spans for ith render pass. The last element refers to barrier spans for swapchain acquire-present "pass"
@@ -130,12 +133,12 @@ struct BarrierPassSpan
 };
 ```
 
-There's one more element in mRenderPassBarriers than the number of passes. This element refers to the present pass, describing the barriers to put before presenting the swapchain image and the barriers to put after acquiring the swapchain image.
+The array `mRenderPassBarriers` contains one more element than the number of passes. This element refers to the present pass, describing the barriers to put before presenting the swapchain image and the barriers to put after acquiring the swapchain image.
 
 # API-specific frame graphs
 The frame graphs for both Vulkan and D3D12 share some common elements.
 
-Both frame graphs store the linear list of texture resources with the memory for them:
+Both frame graphs store the linear list of texture resources with the related memory object:
 ```
 //D3D12::FrameGraph
 std::vector<wil::com_ptr_nothrow<ID3D12Resource2>> mTextures;
@@ -156,7 +159,7 @@ std::vector<D3D12_RESOURCE_BARRIER> mResourceBarriers;
 std::vector<VkImageMemoryBarrier> mImageBarriers;
 ```
 
-The barrier spans for each pass are stored in the parent `ModernFrameGraph`, as said earlier.
+The barrier spans for each particular pass are stored in`ModernFrameGraph::mRenderPassBarriers`.
 
 Both frame graphs store a flat list of render passes:
 ```cpp
@@ -164,9 +167,9 @@ Both frame graphs store a flat list of render passes:
 std::vector<std::unique_ptr<RenderPass>> mRenderPasses; //All render passes, sorted by dependency level
 ```
 
-As said in `ModernFrameGraph` part, the passes are stored in a flat linear list, with multiple copies for multi-frame passes. Each element is an instance of abstact `RenderPass` class.
+As said in `ModernFrameGraph` part, the passes are stored in a flat linear list, with multiple copies for multi-frame passes. Each element is an instance of abstract `RenderPass` class.
 
-The constructors of both frame graphs take the frame graph config and the references to device queue and command buffer interfaces. These references are saved to be used in traversal.
+The constructors of both frame graphs take the frame graph config and the references to device queue and command buffer interfaces. These references are saved for traversal.
 
 ## API-specific descriptor storage
 In both D3D12 and Vulkan, the resources are accessed via descriptors. But the way the descriptors are handled is vastly different between the two APIs.
@@ -183,29 +186,29 @@ If this heap gets destroyed, all descriptors will be lost. To avoid this scenari
 wil::com_ptr_nothrow<ID3D12DescriptorHeap> mSrvUavDescriptorHeap; //Have a non-shader-visible heap to store the descriptors, in case scene gets recreated and the shader-visible heap gets destroyed
 ```
 
-D3D12 frame graph also stores two other non-shader visible heaps for RTV and DSV resources:
+D3D12 frame graph also stores heaps for RTV and DSV resources:
 ```cpp
 //D3D12::FrameGraph
 wil::com_ptr_nothrow<ID3D12DescriptorHeap> mRtvDescriptorHeap;
 wil::com_ptr_nothrow<ID3D12DescriptorHeap> mDsvDescriptorHeap;
 ```
 
-In Vulkan there's no concept of a descriptor heap. Instead, all descriptors have to be grouped into descriptor sets. To avoid allocating separate memory for each pass, all descriptor sets used by Vulkan render passes are stored in the single large pool:
+In Vulkan there's no concept of a descriptor heap. Instead, all descriptors have to be grouped into descriptor sets. To avoid storing few descriptor sets in separate memory for each pass, all descriptor sets used by Vulkan render passes are stored in the single large pool:
 ```cpp
 //Vulkan::FrameGraph
 std::vector<VkDescriptorSet> mDescriptorSets;
 ```
 
-Each render pass in Vulkan refers to a range in this pool. These ranges store the pass-specific descriptors.
+Each render pass in Vulkan refers to a range in this pool.
 
 ## Frame graph traversal
-Both `D3D12::FrameGraph` and `Vulkan::FrameGraph` define the `Traverse()` function, which executes the traversal. The passes are recorded in parallel, using `ThreadPool`.
+Both `D3D12::FrameGraph` and `Vulkan::FrameGraph` define the `Traverse()` function, which records all passes in order. The passes are recorded in parallel, using `ThreadPool` interface.
 
-For each dependency level span, a new job is added to the thread pool. The job is to begin the per-thread command list, record the passes, end the command list, and signal the waitable object to notify that job has finished. The waitable object is implemented with `std::latch`, because it's faster than a list of `std::future`s and much faster than Win32's `WaitForMultipleObjects()`.
+For each dependency level span, a new job is added to the thread pool. The job is to begin the per-thread command list, record the passes, end the command list, and signal the waitable object to notify that the job has finished. The waitable object is implemented with `std::latch`.
 
-The thread pool takes one less job than the number of dependency levels. The last dependency level is recorded in the main thread. After that, the main thread waits for all other jobs to finish by waiting on `std::latch`.
+The last dependency level is recorded in the main thread. After that, the main thread waits for all other jobs to finish by waiting on `std::latch`.
 
-Finally, the main thread gathers all recorded command lists into a linear buffer and sends them to execution via the command queue interface. The linear buffer for the command lists is stored within the frame graph:
+Then the main thread gathers all recorded command lists into a linear buffer and submits them to execution via the command queue interface. This linear buffer for the command lists is stored within the frame graph:
 ```cpp
 //D3D12::FrameGraph
 //Used to track the command lists used to record the render passes
@@ -218,12 +221,10 @@ std::vector<VkCommandBuffer> mFrameRecordedGraphicsCommandBuffers;
 
 This buffer is used only as a temporary per-frame storage.
 
-Each API-specific frame graph defines helper functions for begginning and ending a command list. In both cases, the functions are implemented trivially.
-
-Each API-specific frame graph also defines a helper function to record the passes within a dependency level. The function iterates through all per-frame pass spans for the given dependency level. For each per-frame span, the function chooses the `RenderPass` for the current frame with `CalcPassIndex`. Then it records before-pass barriers, the pass itself, and after-pass barriers to the given command list.
+Each API-specific frame graph defines helper functions for begginning and ending a command list. It also defines a helper function to record the passes within a dependency level. This function iterates through all per-frame pass spans for the given dependency level. For each per-frame span, the function chooses the `RenderPass` for the current frame with `CalcPassIndex`. Then it records before-pass barriers, the pass itself, and after-pass barriers into the given command list.
 
 ## API-specific render passes
-Both D3D12 and Vulkan extend the base pass classes for all pass types. I.e. there's both `D3D12::GBufferPass` and `Vulkan::GBufferPass` for `GBufferPassBase`, `D3D12::CopyImagePass` and `Vulkan::CopyImagePass` for `CopyImagePassBase`, and so on.
+Both D3D12 and Vulkan extend the base pass classes for all render pass types. I.e. there's both `D3D12::GBufferPass` and `Vulkan::GBufferPass` for `GBufferPassBase`, `D3D12::CopyImagePass` and `Vulkan::CopyImagePass` for `CopyImagePassBase`, and so on.
 
 Both APIs also define a generic `RenderPass` interface, with common methods for all passes within a given API. This interface defines an abstract `RecordExecution()` function, which is used to record the pass during frame graph traversal:
 ```cpp
@@ -234,13 +235,11 @@ virtual void RecordExecution(ID3D12GraphicsCommandList6* commandList, const Rend
 virtual void RecordExecution(VkCommandBuffer commandBuffer, const RenderableScene* scene, const FrameGraphConfig& frameGraphConfig) const = 0;
 ```
 
-In both cases, the function takes a command list to record the pass, the reference to the scene, and the frame graph config.
-
-The reference to the scene is only needed for passes that access the scene data — G-Buffer, visibility buffer, shadows, depth prepass, etc. The frame graph config contains all settings that passes might need, including viewport size.
+In both cases, the function takes a command list to record the pass, the reference to the scene, and the frame graph config. The reference to the scene is only needed for passes that access the scene data — G-Buffer, visibility buffer, shadows, depth prepass, etc.
 
 For example:  
 — `RecordExecution()` in G-Buffer generate pass sets up viewports and attachments, then renders all static unique scene objects with `RenderableScene::DrawStaticObjects()`, then renders all other scene objects with `RenderableScene::DrawNonStaticObjects()`;  
-— `RecordExecution()` in image copy pass copies the data from one texture to another with `CopyTextureRegion()` (D3D12) and `vkCmdCopyImage()` (Vulkan).
+— `RecordExecution()` in image copy pass copies the data from one texture to another with `CopyTextureRegion()` in D3D12 or `vkCmdCopyImage()` in Vulkan.
 
 ## D3D12 frame graph and render pass details
 Typically, D3D12 passes store the root signature, the pipelines used by the pass and the root signatures used by the pass. These objects get initialized in the pass constructor. The passes also store the descriptor tables used.
@@ -257,10 +256,10 @@ The traversal in the D3D12 frame graph isn't different from what was described i
 ## Vulkan frame graph and render pass details
 The frame graph traversal in Vulkan is more complex than in D3D12. 
 
-Since graphics queue and present queue in Vulkan can differ, we cannot assume that `PRESENT_SRC` barriers for swapchain images are executed on the graphics queue. Because of that, the `Traverse()` function in Vulkan frame graph is split onto 3 steps:
-— Acquire pass (recording the `PRESENT_SRC -> ...` barrier on the present queue);
-— Graphics passes (normal rendering);
-— Present pass (recording the `... -> PRESENT_SRC` barrier on the present queue).
+Since graphics queue and present queue in Vulkan can differ, we cannot assume that `PRESENT_SRC` barriers for swapchain images can be executed on the graphics queue. Because of that, the `Traverse()` function in Vulkan frame graph is split onto 3 steps:  
+— Acquire pass (recording the `PRESENT_SRC -> ...` barrier on the present queue);  
+— Graphics passes (normal rendering);  
+— Present pass (recording the `... -> PRESENT_SRC` barrier on the present queue).  
 
 Each step synchronizes with the next one using a semaphore. These semaphores are stored in the Vulkan frame graph, one per step and per frame in flight:
 ```cpp
