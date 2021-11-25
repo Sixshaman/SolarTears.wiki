@@ -7,4 +7,43 @@ The description class for frame graphs is called `FrameGraphDescription`.
 
 To initialize the frame graph, the programmer creates a description object, fills it with passes and declares the connections between passes. Then the programmer creates a frame graph builder and calls its `Build` method, passing the description as a parameter.
 
+# FrameGraphDescription
+The frame graph description is defined in [FrameGraphDescription.hpp](https://github.com/Sixshaman/SolarTears/blob/master/Sources/SolarTears/Rendering/Common/FrameGraph/FrameGraphDescription.hpp).
+
+The description defines the list of render passes making up the frame graph. Each pass is defined by its type (G-Buffer pass/Blur pass/Copy pass/etc.). The passes are stored in a hash table, with a name assigned to each pass:
+```cpp
+std::unordered_map<RenderPassName, RenderPassType> mRenderPassTypes;
+```
+
+Each pass defines a set of resources with a unique string id for each resource. The frame graph description defines a name for each of the resources. **Two resources with a same name defined in different passes count as separate uses of a single resource**. This is how the connections between passes are specified.
+
+An example of the description of a frame graph that renders the scene into a G-buffer and copies the result onto another image, would define:
+— A G-buffer pass and a copy pass;
+— The same resource name for `GBufferPass::ColorBufferImage` and `CopyImagePass::SrcImage`;
+— A different resource name for `CopyImagePass::DstImage`.
+
+All resource names registered in the frame graph description are defined in `mSubresourceNames` member variable:
+```cpp
+std::vector<SubresourceNamingInfo> mSubresourceNames;
+```
+
+Where `SubresourceNamingInfo` is the name of the pass with the resource, the string id of the resource defined in the pass, and the name of the resource:
+```cpp
+struct SubresourceNamingInfo
+{
+	RenderPassName PassName;
+	SubresourceId  PassSubresourceId;
+	ResourceName   PassSubresourceName;
+};
+```
+
+To avoid the confusion, from now on the term *resource* will mean a named resource used by multiple passes. The term *subresource* will be used for per-pass usage of a resource without the context of the frame graph as a whole.
+
+The resource name for the image used as a swap chain backbuffer is stored separately:
+```
+ResourceName mBackbufferName;
+```
+
+To make a pass write data directly into backbuffer, add an entry to `mSubresourceNames` with `.PassSubresourceName = mBackbufferName` and `.PassName` and `.PassSubresourceId` referring to the corresponding output subresource of the corresponding pass.
+
 To be continued...
