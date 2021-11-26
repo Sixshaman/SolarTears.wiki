@@ -46,4 +46,17 @@ ResourceName mBackbufferName;
 
 To make a pass write data directly into backbuffer, add an entry to `mSubresourceNames` with `.PassSubresourceName = mBackbufferName` and `.PassName` and `.PassSubresourceId` referring to the corresponding output subresource of the corresponding pass.
 
-To be continued...
+## Pass parameters
+Each render pass class defines a set of standard parameters. These parameters are defined as `static` member variables and functions in each pass. The parameters are:
+— `PassType` defines the type of the pass (G-Buffer, Copy, Blur, Depth Prepass, etc.)
+— `PassClass` defines the minimal queue type for the pass (Graphics/Compute/Copy);
+— `PassSubresourceId` defines all subresource ids in the pass;
+— `ReadSubresourceIds` lists the ids of all subresources used as inputs;
+— `WriteSubresourceIds` lists the ids of all subresources used as outputs.
+
+Each pass also defines a function that returns a string for each per-pass subresource id:
+```cpp
+static inline constexpr std::string_view GetSubresourceStringId(PassSubresourceId subresourceId);
+```
+
+All of this is used to order the passes in the frame graph using template magic, without having to construct any pass objects.
