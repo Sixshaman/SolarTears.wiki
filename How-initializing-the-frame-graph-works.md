@@ -48,7 +48,7 @@ To make a pass write data directly into backbuffer, add an entry to `mSubresourc
 
 ## Pass parameters
 Each render pass class defines a set of standard parameters. These parameters are defined as `static` member variables and functions in each pass. The parameters are:
-— `PassType` defines the type of the pass (G-Buffer, Copy, Blur, Depth Prepass, etc.)
+— `PassType` defines the type of the pass (G-Buffer, Copy, Blur, Depth Prepass, etc.). This parameter is unique for each pass class;
 — `PassClass` defines the minimal queue type for the pass (Graphics/Compute/Copy);
 — `PassSubresourceId` defines all subresource ids in the pass;
 — `ReadSubresourceIds` lists the ids of all subresources used as inputs;
@@ -59,6 +59,15 @@ Each pass also defines a function that returns a string for each per-pass subres
 static inline constexpr std::string_view GetSubresourceStringId(PassSubresourceId subresourceId);
 ```
 
-All of this is used to order the passes in the frame graph using template magic, without having to construct any pass objects.
+All of this is used to order the passes in the frame graph using template magic, without having to construct any pass objects. This template magic is defined in [RenderPassDispatchFuncs.hpp](https://github.com/Sixshaman/SolarTears/blob/master/Sources/SolarTears/Rendering/Common/FrameGraph/RenderPassDispatchFuncs.hpp).
 
-To be continued...
+The functions defined in `RenderPassDispatchFuncs` acquire the pass metadata from the the pass with a given `PassType`. These functions are:
+— `GetPassClass()` returns the `PassClass` for the pass;
+— `GetPassSubresourceCount` returns the number of subresources in the pass;
+— `GetPassSubresourceStringId` returns the string id of the per-pass subresource with a given index;
+— `GetPassReadSubresourceCount` returns the number of inputs in the pass;
+— `GetPassWriteSubresourceCount` returns the number of outputs in the pass;
+— `FillPassReadSubresourceIds` puts the ids of input subresources into a given array;
+— `FillPassWriteSubresourceIds` puts the ids of output subresources into a given array.
+
+Each of these functions calls a corresponding predefined template function. To choose a template function to call, it uses `CHOOSE_PASS_FUNCTION_WITH_TYPE` macro. This macro chooses an implementation for the provided `PassType` using a `switch` statement.
