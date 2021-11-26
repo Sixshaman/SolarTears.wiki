@@ -71,3 +71,5 @@ The functions defined in `RenderPassDispatchFuncs` acquire the pass metadata fro
 — `FillPassWriteSubresourceIds` puts the ids of output subresources into a given array.
 
 Each of these functions calls a corresponding predefined template function. To choose a template function to call, it uses `CHOOSE_PASS_FUNCTION_WITH_TYPE` macro. This macro chooses an implementation for the provided `PassType` using a `switch` statement.
+
+To be continued...
