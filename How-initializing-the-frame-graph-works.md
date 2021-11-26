@@ -60,3 +60,5 @@ static inline constexpr std::string_view GetSubresourceStringId(PassSubresourceI
 ```
 
 All of this is used to order the passes in the frame graph using template magic, without having to construct any pass objects.
+
+To be continued...
