@@ -72,4 +72,7 @@ The functions defined in `RenderPassDispatchFuncs` acquire the pass metadata fro
 
 Each of these functions calls a corresponding predefined template function. To choose a template function to call, it uses `CHOOSE_PASS_FUNCTION_WITH_TYPE` macro. This macro chooses an implementation for the provided `PassType` using a `switch` statement.
 
+Functions `GetPassReadSubresourceCount()` and `GetPassWriteSubresourceCount()` use templates defined in [RenderPassTraits.h](https://github.com/Sixshaman/SolarTears/blob/master/Sources/SolarTears/Rendering/Common/FrameGraph/RenderPassTraits.h). These templates check if a pass defines `ReadSubresourceIds` and `WriteSubresourceIds` arrays. Thanks to this, defining them is not necessary if the pass has no inputs or no outputs.
+
+# ModernFrameGraphBuilder
 To be continued...
