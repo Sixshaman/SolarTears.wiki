@@ -75,4 +75,87 @@ Each of these functions calls a corresponding predefined template function. To c
 Functions `GetPassReadSubresourceCount()` and `GetPassWriteSubresourceCount()` use templates defined in [RenderPassTraits.h](https://github.com/Sixshaman/SolarTears/blob/master/Sources/SolarTears/Rendering/Common/FrameGraph/RenderPassTraits.h). These templates check if a pass defines `ReadSubresourceIds` and `WriteSubresourceIds` arrays. Thanks to this, defining them is not necessary if the pass has no inputs or no outputs.
 
 # ModernFrameGraphBuilder
+The class `ModernFrameGraphBuilder` contains the main bulk of code for initializing the frame graph.
+
+The class is defined in [ModernFrameGraphBuilder.hpp](https://github.com/Sixshaman/SolarTears/blob/master/Sources/SolarTears/Rendering/Common/FrameGraph/ModernFrameGraphBuilder.hpp). It defines the `Build()` function for building the frame graph, helper private functions, and `virtual` functions for API-specific code.
+
+The class stores the reference to the frame graph being initialized:
+```cpp
+ModernFrameGraph* mGraphToBuild;
+```
+
+## Pass and resource storage
+Each resource in the frame graph spans several subresources, one per render pass it's operated on. Some parts of the build process traverse all subresources for each pass, and some parts traverse all subresources for each resource. This leads to a special data structure sufficient for the both cases.
+
+The idea to store all subresources in the frame graph in a single list. Each render pass gets a continuous range in this list. Each element stores a reference to the usage of the same resource in the previous pass, and a similar reference for the next pass.
+
+In other words, all subresources for each pass are stored in a _subarray_ of the entire subresource list. All subresources for each resource are stored in a _linked sublist_ of the entire subresource list. This linked list is circular.
+
+![Passes](https://user-images.githubusercontent.com/8112274/144417539-02fbf577-adab-4a36-b6da-377c6e5808c8.png)
+
+The entire subresource list is stored in `mSubresourceMetadataNodesFlat` vector:
+```cpp
+std::vector<SubresourceMetadataNode> mSubresourceMetadataNodesFlat;
+```
+
+Here `SubresourceMetadataNode` describes a single subresource:
+```cpp
+//Describes a particular pass usage of the resource
+struct SubresourceMetadataNode
+{
+	uint32_t PrevPassNodeIndex;     //The index of the same resources metadata used in the previous pass
+	uint32_t NextPassNodeIndex;     //The index of the same resources metadata used in the next pass
+	uint32_t ResourceMetadataIndex; //The index of ResourceMetadata associated with the subresource
+
+	uint32_t        ImageViewHandle; //The id of the subresource in the frame graph texture view list
+	RenderPassClass PassClass;       //The pass class (Graphics/Compute/Copy) that uses the node
+};
+```
+
+The members `PrevPassNodeIndex` and `NextPassNodeIndex` are indices of the subresource in the previous and the next passes, respectively. The member `ResourceMetadataIndex` is the index of the resource in the resource list. `ImageViewHandle` is an API-specific "Image view" ID. `PassClass` is the type of pass for the subresource.
+
+In debug builds, the pass and resource names are also stored in the subresource to simplify the debugging.
+
+Another array stores the resources themselves:
+```cpp
+std::vector<ResourceMetadata> mResourceMetadatas;
+```
+
+Where `ResourceMetadata` describes a resource:
+```cpp
+//Describes a single resource
+struct ResourceMetadata
+{
+	ResourceName Name; //The name of the resource
+
+	TextureSourceType SourceType;    //Defines ownership of the texture (frame graph, swapchain, etc) 
+	uint32_t          HeadNodeIndex; //The index of the head SubresourceMetadataNode
+};
+```
+
+Each resource stores a name (mostly for debugging purposes), an element of `TextureSourceType` that defines the ownership of the resource, and the index of the head subresource node in `mSubresourceMetadataNodesFlat\`.
+
+The render passes are stored in another array:
+```cpp
+std::vector<PassMetadata> mTotalPassMetadatas;
+```
+
+Where `PassMetadata` describes a render pass:
+```cpp
+//Describes a single render pass
+struct PassMetadata
+{
+	RenderPassName Name; //The name of the pass
+
+	RenderPassClass Class; //The class (graphics/compute/copy) of the pass
+	RenderPassType  Type;  //The type of the pass
+
+	uint32_t DependencyLevel; //The dependendency level of the pass
+
+	Span<uint32_t> SubresourceMetadataSpan; //The indices of pass subresource metadatas
+};
+```
+
+Each pass stores the pass name, the pass class (Graphics, Compute, Copy), the pass type (G-Buffer, Copy, Blur, etc.). Additionally it stores the [dependency level](https://github.com/Sixshaman/SolarTears/wiki/How-the-frame-graph-works#dependency-levels) of the pass, and the span of subresources in `mSubresourceMetadataNodesFlat` relative to the pass.
+
 To be continued...
