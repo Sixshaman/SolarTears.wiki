@@ -158,4 +158,30 @@ struct PassMetadata
 
 Each pass stores the pass name, the pass class (Graphics, Compute, Copy), the pass type (G-Buffer, Copy, Blur, etc.). Additionally it stores the [dependency level](https://github.com/Sixshaman/SolarTears/wiki/How-the-frame-graph-works#dependency-levels) of the pass, and the span of subresources in `mSubresourceMetadataNodesFlat` relative to the pass.
 
+## Miscellaneous pass and resource list info
+To iterate over all subresources in the pass, the programmer iterates over the pass subresource span:
+```cpp
+for(uint32_t index = pass.SubresourceMetadataSpan.Begin; index < pass.SubresourceMetadataSpan.End; index++)
+{
+    SubresourceMetadata& subresourceMetadata = mSubresourceMetadataNodesFlat[index];
+    //Do subresource-specific actions...
+}
+```
+
+To iterate over all subresources in the resource, the programmer iterates over the linked sublist, starting from the head node:
+```cpp
+uint32_t index = resource.HeadNodeIndex;
+do
+{
+    SubresourceMetadata& subresourceMetadata = mSubresourceMetadataNodesFlat[index];
+    //Do subresource-specific actions...
+    index = subresourceMetadata.NextNodeIndex;
+
+} while(index != resource.HeadNodeIndex);
+```
+
+The frame graph builder guarantees that:
+— Indices of the passes in `mTotalPassMetadatas` vector will correspond to indices of the passes in the frame graph being built;
+— Indices of the resources in `mResourceMetadatas` vector will correspond to indices of the textures in the frame graph being built.
+
 To be continued...
