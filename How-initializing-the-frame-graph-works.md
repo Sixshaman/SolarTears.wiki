@@ -184,4 +184,17 @@ The frame graph builder guarantees that:
 — Indices of the passes in `mTotalPassMetadatas` vector will correspond to indices of the passes in the frame graph being built;
 — Indices of the resources in `mResourceMetadatas` vector will correspond to indices of the textures in the frame graph being built.
 
-To be continued...
+## Multi-frame passes and resources
+Some passes, such as TAA, need to switch the input and output resources each frame. To handle this, SolarTears [creates](https://github.com/Sixshaman/SolarTears/wiki/How-the-frame-graph-works#multi-frame-passes) a separate pass object for each unique per-pass resource combination.
+
+Resources used in multi-frame passes also require separate copies for each frame.
+
+Since the passes in the frame graph correspond to `PassMetadata` list in the frame graph builder, each multi-frame pass spans multiple `PassMetadata` copies in the pass list. Similarly, multi-frame resources span multiple `ResourceMetadata` copies in the resource list.
+
+Not every multi-frame pass switches in the same way across frames. Some passes switch linearly, going through per-frame pass objects in cyclic order:
+![MultiFramePasses](https://user-images.githubusercontent.com/8112274/145206321-01820afc-7e5f-495c-bab3-2966366abd93.png)
+
+Swapchain-dependent passes switch based on the current frame backbuffer index:
+![MultiFrameSwapchainPasses](https://user-images.githubusercontent.com/8112274/145210143-e40b3b3f-8a8b-4735-af72-4ff830ef92da.png)
+
+Each resource contains a member of `SourceType` which describes if the passes using it should switch on linear basis or based on the backbuffer index.
