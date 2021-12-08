@@ -198,3 +198,6 @@ Swapchain-dependent passes switch based on the current frame backbuffer index:
 ![MultiFrameSwapchainPasses](https://user-images.githubusercontent.com/8112274/145210143-e40b3b3f-8a8b-4735-af72-4ff830ef92da.png)
 
 Each resource contains a member of `SourceType` which describes if the passes using it should switch on linear basis or based on the backbuffer index.
+
+## Connecting multi-frame passes
+To be continued...
