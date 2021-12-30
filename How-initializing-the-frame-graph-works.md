@@ -200,4 +200,17 @@ Swapchain-dependent passes switch based on the current frame backbuffer index:
 Each resource contains a member of `SourceType` which describes if the passes using it should switch on linear basis or based on the backbuffer index.
 
 ## Connecting multi-frame passes
+Suppose a multi-frame pass A switches between 3 output resources, and is connected to a pass B with 1 input resource:  
+![PassesN1](https://user-images.githubusercontent.com/8112274/147740870-00f746b3-4371-425f-942c-0197c82d9cae.png)
+
+To separate the resources handled by pass B, we duplicate pass B three times:
+![PassesN11N](https://user-images.githubusercontent.com/8112274/147741597-ae879011-32c6-48b7-8786-dca3b2690451.png)
+
+A similar logic would apply in the opposite case, where the pass A has 1 output resource and the pass B has 3 input resources. In other words, we solve *1 -> N* and *N -> 1* connections by duplicating the passes.  
+
+Consider another case, where a multi-frame pass A switches between 3 output resources, and a pass B switches between 2 input resources. How to connect these passes?  
+
+The answer is we can't. Unfortunately, I wasn't able to think of a way to solve *M -> N* connections. The class `ModernFrameGraphBuilder` explicitly forbids it, throwing an error after detecting a connection between multi-frame passes with different number of frames.
+
+## Rendering and presenting passes
 To be continued...
