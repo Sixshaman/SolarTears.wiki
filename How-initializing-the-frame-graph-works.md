@@ -184,6 +184,12 @@ The frame graph builder guarantees that:
 — Indices of the passes in `mTotalPassMetadatas` vector will correspond to indices of the passes in the frame graph being built;
 — Indices of the resources in `mResourceMetadatas` vector will correspond to indices of the textures in the frame graph being built.
 
+The frame graph handles present passes differently from regular passes in a lot of cases. Because of that, `ModernFrameGraphBuilder` has separate ranges for regular and for present passes:
+```cpp
+Span<uint32_t> mRenderPassMetadataSpan;
+Span<uint32_t> mPresentPassMetadataSpan;
+```
+
 ## Multi-frame passes and resources
 Some passes, such as TAA, need to switch the input and output resources each frame. To handle this, SolarTears [creates](https://github.com/Sixshaman/SolarTears/wiki/How-the-frame-graph-works#multi-frame-passes) a separate pass object for each unique per-pass resource combination.
 
@@ -212,5 +218,7 @@ Consider another case, where a multi-frame pass A switches between 3 output reso
 
 The answer is we can't. Unfortunately, I wasn't able to think of a way to solve *M -> N* connections. The class `ModernFrameGraphBuilder` explicitly forbids it, throwing an error after detecting a connection between multi-frame passes with different number of frames.
 
-## Rendering and presenting passes
+## Helper subresources for multi-frame passes
+Suppose a single-frame resource is used in a multi-frame pass.
+
 To be continued...
