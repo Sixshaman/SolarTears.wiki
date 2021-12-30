@@ -219,6 +219,6 @@ Consider another case, where a multi-frame pass A switches between 3 output reso
 The answer is we can't. Unfortunately, I wasn't able to think of a way to solve *M -> N* connections. The class `ModernFrameGraphBuilder` explicitly forbids it, throwing an error after detecting a connection between multi-frame passes with different number of frames.
 
 ## Helper subresources for multi-frame passes
-Suppose a single-frame resource is used in a multi-frame pass.
+Suppose a single-frame resource is used in a multi-frame pass:
 
 To be continued...
