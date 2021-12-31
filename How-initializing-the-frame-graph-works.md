@@ -219,6 +219,14 @@ Consider another case, where a multi-frame pass A switches between 3 output reso
 The answer is we can't. Unfortunately, I wasn't able to think of a way to solve *M -> N* connections. The class `ModernFrameGraphBuilder` explicitly forbids it, throwing an error after detecting a connection between multi-frame passes with different number of frames.
 
 ## Helper subresources for multi-frame passes
-Suppose a single-frame resource is used in a multi-frame pass:
+Suppose a single-frame resource is used in a multi-frame pass. For example, single-frame pass A writes to a resource G, and then multi-frame pass B reads from this resource:
+![PassesHelperResources](https://user-images.githubusercontent.com/8112274/147813625-726697a9-a0dd-4d24-a1cb-6835c4429ecb.png)
 
-To be continued...
+The linked list of subresources of the resource G will look like this:  
+<Usage of G in pass A> -> <Usage of G in pass B#1> -> <Usage of G in pass A> -> <Usage of G in pass B#2> -> ...
+
+Here the subresource for the pass A is connected to different subresources for the copies of pass B. But the pass A only refers to a single copy of the subresource, and the subresource can't have multiple references to the next node and the previous node.
+
+To solve this problem, we introduce *helper resources*.
+
+To be coontinued...
