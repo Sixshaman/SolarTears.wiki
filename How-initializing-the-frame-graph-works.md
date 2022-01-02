@@ -222,11 +222,22 @@ The answer is we can't. Unfortunately, I wasn't able to think of a way to solve 
 Suppose a single-frame resource is used in a multi-frame pass. For example, single-frame pass A writes to a resource G, and then multi-frame pass B reads from this resource:
 ![PassesHelperResources](https://user-images.githubusercontent.com/8112274/147813625-726697a9-a0dd-4d24-a1cb-6835c4429ecb.png)
 
-The linked list of subresources of the resource G will look like this:  
-<Usage of G in pass A> -> <Usage of G in pass B#1> -> <Usage of G in pass A> -> <Usage of G in pass B#2> -> ...
+The linked list of the resource G's subresources looks like this:  
+*Usage of G in A* -> *Usage of G in B#1* -> *Usage of G in A* -> *Usage of G in B#2* -> ...
 
-Here the subresource for the pass A is connected to different subresources for the copies of pass B. But the pass A only refers to a single copy of the subresource, and the subresource can't have multiple references to the next node and the previous node.
+We have a conflict. The span of the pass A's subresources has a single copy of the subresource G, but subresources connecting to B#1 and B#2 can't be the same object, because their `PrevPassNodeIndex` and `NextPassNodeIndex` are different.
 
-To solve this problem, we introduce *helper resources*.
+To solve this problem, we introduce *helper subresources*. Their only purpose is to create unique nodes for the subresources used in multi-frame passes. Helper subresource nodes are never stored in pass subresource spans.
 
-To be coontinued...
+With helper subresources, the linked list of the resource G changes:  
+*Usage of G in pass A* -> *Usage of G in pass B#1* -> ***Helper** usage of G in pass A* -> *Usage of G in pass B#2* -> ...
+
+`ModernFrameGraphBuilder` stores all helper subresources in a separate range from regular subresources:
+```cpp
+//The sole purpose of helper subresource spans for each subresources is to connect PrevPassNodeIndex and NextPassNodeIndex in multi-frame scenarios
+Span<uint32_t>              mPrimarySubresourceNodeSpan;
+std::vector<Span<uint32_t>> mHelperNodeSpansPerPassSubresource;
+```
+
+# Building the frame graph
+To be continued...
