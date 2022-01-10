@@ -240,4 +240,13 @@ std::vector<Span<uint32_t>> mHelperNodeSpansPerPassSubresource;
 ```
 
 # Building the frame graph
+The build process consists of seven major steps:
+1. Registering the passes and resources provided in the frame graph description;
+2. Sorting the passes to the order of traversion;
+3. Initializing the additional pass- and resource-related data;
+4. Creating the resource objects;
+5. Creating the render pass objects;
+6. Creating the inbetween-pass barriers;
+7. Initializing the additional data for traversing.
+
 To be continued...
