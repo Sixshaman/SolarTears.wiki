@@ -249,4 +249,13 @@ The build process consists of seven major steps:
 6. Creating the inbetween-pass barriers;
 7. Initializing the additional data for traversing.
 
-To be continued...
+## Registering the passes and resources
+The function RegisterPasses() takes the data passed in the frame graph description and uses it to initialize the lists of frame graph passes, resources, and subresources. The logic is split into two functions, `InitPassList()` for registering passes and `InitSubresourceList()` for registering resources.
+
+**Registering passes**  
+The function `InitPassList()` creates an entry in `mTotalPassMetadatas` for each render pass in the description. It also creates the entry for the present pass. For each created entry, it allocates an empty subresource span in `mSubresourceMetadataNodesFlat`.  
+
+**Registering resources**  
+The function `InitSubresourceList()` creates a new resource for each _unique_ resource name in the description. For all subresources using this resource name the function assigns the id of the resource. It also creates the resource for the backbuffer.  
+
+After finishing this step, the builder has the list of passes, resources and subresources. Each pass refers to a subresource span, and each subresource refers to a single resource entry.
