@@ -259,3 +259,20 @@ The function `InitPassList()` creates an entry in `mTotalPassMetadatas` for each
 The function `InitSubresourceList()` creates a new resource for each _unique_ resource name in the description. For all subresources using this resource name the function assigns the id of the resource. It also creates the resource for the backbuffer.  
 
 After finishing this step, the builder has the list of passes, resources and subresources. Each pass refers to a subresource span, and each subresource refers to a single resource entry.
+
+## Sorting the passes
+In this section, we'll call pass B *adjacent* to pass A, if pass A writes to pass B.
+
+The frame graph traverses the passes in topological order: if pass B is adjacent to pass A, then pass A is traversed before pass B. It imposes an order for the render passes, and we perform the *topological sort* to create this order. The algorithm described here is the same one as in the amazing [article](https://levelup.gitconnected.com/organizing-gpu-work-with-directed-acyclic-graphs-f3fd5f2c2af3) by Pavlo Muratov.
+
+First, we build the data structure called *adjacency list*. For each pass, it stores the indices of all adjacent passes. We also maintain two flags for each pass: "visited" and "on stack".
+
+After creating these data structures, we recursively iterate through passes and for each pass we perform the steps:
+1. If the pass is only marked as "visited", do nothing.
+2. If the pass is marked as both "visited" and "on stack", we found a circulate dependency. Signal a critical error.
+3. Mark the pass as "visited" + "on stack".
+4. Recursively iterate through adjacent passes and perform these steps.
+5. Unmark the pass as "on stack".
+6. Add the pass to the list of sorted passes.
+
+To be continued...
