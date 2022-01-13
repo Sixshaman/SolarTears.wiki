@@ -265,14 +265,25 @@ In this section, we'll call pass B *adjacent* to pass A, if pass A writes to pas
 
 The frame graph traverses the passes in topological order: if pass B is adjacent to pass A, then pass A is traversed before pass B. It imposes an order for the render passes, and we perform the *topological sort* to create this order. The algorithm described here is the same one as in the amazing [article](https://levelup.gitconnected.com/organizing-gpu-work-with-directed-acyclic-graphs-f3fd5f2c2af3) by Pavlo Muratov.
 
-First, we build the data structure called *adjacency list*. For each pass, it stores the indices of all adjacent passes. We also maintain two flags for each pass: "visited" and "on stack".
+First, we build the data structure called *adjacency list*. For each pass, it stores the indices of all adjacent passes. We also maintain two flags for each pass: "already visited" and "currently processed". We use the first one to only process each pass once, and the second one to detect circular dependencies.
 
-After creating these data structures, we recursively iterate through passes and for each pass we perform the steps:
-1. If the pass is only marked as "visited", do nothing.
-2. If the pass is marked as both "visited" and "on stack", we found a circulate dependency. Signal a critical error.
-3. Mark the pass as "visited" + "on stack".
-4. Recursively iterate through adjacent passes and perform these steps.
-5. Unmark the pass as "on stack".
+After creating these data structures, we iterate through passes and for each pass we perform the steps:
+1. If the pass is marked as both "already visited" and "currently processed", we have found a circular dependency. Signal a critical error.
+2. If the pass is only marked as "already visited", do nothing more.
+3. Mark the pass as "already visited" + "currently processed".
+4. Iterate through adjacent passes and recursively perform these steps.
+5. Unmark the pass as "currently processed".
 6. Add the pass to the list of sorted passes.
+
+This approach puts the passes into depth-first order. The bottom-level passes make it first to the sorted list, and the top-level passes make it last. After iterating through passes, we reverse the list, so top-level passes become the first and bottom-level passes become the last.
+
+Sorting the passes topologically lets us assign a [dependency level](https://github.com/Sixshaman/SolarTears/wiki/How-the-frame-graph-works#dependency-levels) to each pass. These dependency levels further simplify the frame graph traversal and open the door for multi-threading.
+
+The function `SortPasses()` implements the topological sort and assigns a dependency level to each pass.
+
+**Building the lists of read and written subresources**
+To create the adjacency list, we need to know which passes are adjacent to each other. To do this, for each pass we build the set of read subresources and the set of written subresources, and then for each pair of passes we check if these sets intersect.
+
+The function `BuildReadWriteSubresourceSpans()` creates these sets. 
 
 To be continued...
