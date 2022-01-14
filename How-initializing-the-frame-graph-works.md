@@ -47,7 +47,7 @@ ResourceName mBackbufferName;
 To make a pass write data directly into backbuffer, add an entry to `mSubresourceNames` with `.PassSubresourceName = mBackbufferName` and `.PassName` and `.PassSubresourceId` referring to the corresponding output subresource of the corresponding pass.
 
 ## Pass parameters
-Each render pass class defines a set of standard parameters. These parameters are defined as `static` member variables and functions in each pass. The parameters are:
+Each render pass class defines a set of standard parameters. These parameters are defined as `static` member variables and functions in each pass. The parameters are:  
 — `PassType` defines the type of the pass (G-Buffer, Copy, Blur, Depth Prepass, etc.). This parameter is unique for each pass class;
 — `PassClass` defines the minimal queue type for the pass (Graphics/Compute/Copy);
 — `PassSubresourceId` defines all subresource ids in the pass;
@@ -61,7 +61,7 @@ static inline constexpr std::string_view GetSubresourceStringId(PassSubresourceI
 
 All of this is used to order the passes in the frame graph using template magic, without having to construct any pass objects. This template magic is defined in [RenderPassDispatchFuncs.hpp](https://github.com/Sixshaman/SolarTears/blob/master/Sources/SolarTears/Rendering/Common/FrameGraph/RenderPassDispatchFuncs.hpp).
 
-The functions defined in `RenderPassDispatchFuncs` acquire the pass metadata from the the pass with a given `PassType`. These functions are:
+The functions defined in `RenderPassDispatchFuncs` acquire the pass metadata from the the pass with a given `PassType`. These functions are:  
 — `GetPassClass()` returns the `PassClass` for the pass;  
 — `GetPassSubresourceCount` returns the number of subresources in the pass;  
 — `GetPassSubresourceStringId` returns the string id of the per-pass subresource with a given index;  
