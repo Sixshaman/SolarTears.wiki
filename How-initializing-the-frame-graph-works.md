@@ -288,3 +288,5 @@ The function `BuildReadWriteSubresourceSpans()` creates these sets in the form o
 
 First, for each pass the function obtains the spans of read and write subresources. The passes are [required](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#pass-parameters) to provide this information.  
 After building the two lists of spans, the function sorts each span in the lists and validates it.
+
+To be continued...
