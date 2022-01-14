@@ -62,12 +62,12 @@ static inline constexpr std::string_view GetSubresourceStringId(PassSubresourceI
 All of this is used to order the passes in the frame graph using template magic, without having to construct any pass objects. This template magic is defined in [RenderPassDispatchFuncs.hpp](https://github.com/Sixshaman/SolarTears/blob/master/Sources/SolarTears/Rendering/Common/FrameGraph/RenderPassDispatchFuncs.hpp).
 
 The functions defined in `RenderPassDispatchFuncs` acquire the pass metadata from the the pass with a given `PassType`. These functions are:
-— `GetPassClass()` returns the `PassClass` for the pass;
-— `GetPassSubresourceCount` returns the number of subresources in the pass;
-— `GetPassSubresourceStringId` returns the string id of the per-pass subresource with a given index;
-— `GetPassReadSubresourceCount` returns the number of inputs in the pass;
-— `GetPassWriteSubresourceCount` returns the number of outputs in the pass;
-— `FillPassReadSubresourceIds` puts the ids of input subresources into a given array;
+— `GetPassClass()` returns the `PassClass` for the pass;  
+— `GetPassSubresourceCount` returns the number of subresources in the pass;  
+— `GetPassSubresourceStringId` returns the string id of the per-pass subresource with a given index;  
+— `GetPassReadSubresourceCount` returns the number of inputs in the pass;  
+— `GetPassWriteSubresourceCount` returns the number of outputs in the pass;  
+— `FillPassReadSubresourceIds` puts the ids of input subresources into a given array;  
 — `FillPassWriteSubresourceIds` puts the ids of output subresources into a given array.
 
 Each of these functions calls a corresponding predefined template function. To choose a template function to call, it uses `CHOOSE_PASS_FUNCTION_WITH_TYPE` macro. This macro chooses an implementation for the provided `PassType` using a `switch` statement.
@@ -284,6 +284,7 @@ The function `SortPasses()` implements the topological sort and assigns a depend
 **Building the lists of read and written subresources**
 To create the adjacency list, we need to know which passes are adjacent to each other. To do this, for each pass we build the set of read subresources and the set of written subresources, and then for each pair of passes we check if these sets intersect.
 
-The function `BuildReadWriteSubresourceSpans()` creates these sets. 
+The function `BuildReadWriteSubresourceSpans()` creates these sets in the form of sorted lists of resource indices.
 
-To be continued...
+First, for each pass the function obtains the spans of read and write subresources. The passes are [required](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#pass-parameters) to provide this information.  
+After building the two lists of spans, the function sorts each span in the lists and validates it.
