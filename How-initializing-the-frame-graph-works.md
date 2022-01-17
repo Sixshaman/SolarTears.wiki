@@ -282,11 +282,13 @@ Sorting the passes topologically lets us assign a [dependency level](https://git
 The function `SortPasses()` implements the topological sort and assigns a dependency level to each pass.
 
 **Building the lists of read and written subresources**
-To create the adjacency list, we need to know which passes are adjacent to each other. To do this, for each pass we build the set of read subresources and the set of written subresources, and then for each pair of passes we check if these sets intersect.
+To create the adjacency list, we need to know which passes are adjacent to each other. To do this, for each pass we build the set of input subresources and the set of output subresources, and then we check if these sets intersect for each pair of passes.
 
-The function `BuildReadWriteSubresourceSpans()` creates these sets in the form of sorted lists of resource indices.
+The function `BuildReadWriteSubresourceSpans()` creates these sets in the form of sorted lists of resource indices. It iterates over all passes and for each pass, it calls `FillPassReadSubresourceIds()` and `FillPassWriteSubresourceIds()` to obtain the subresource node indices of the input and output subresources of the pass. For each subresource node obtained, it gets the resource id of the subresource and stores it in the respective span.
 
-First, for each pass the function obtains the spans of read and write subresources. The passes are [required](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#pass-parameters) to provide this information.  
-After building the two lists of spans, the function sorts each span in the lists and validates it.
+After iterating over all passes, the function sorts all generated spans of input and output resource ids for passes.
+
+**Building the adjacency list**
+Once we have the sorted spans of input and output resource id, we can quickly check if two passes are adjacent.
 
 To be continued...
