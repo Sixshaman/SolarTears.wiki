@@ -323,5 +323,7 @@ The function `InitAugmentedData()` initializes various information both for the 
 — Marking the passes that use dedicated compute and copy queues;
 — Creating the blocks of render pass objects with the same dependency level;
 — Initializing the links between subresource nodes belonging to a single resource;
+— Amplifying the pass objects so for a single object corresponds to a single frame for multi-frame passes;
+— Initializing API-specific subresource data.
 
 To be continued...
