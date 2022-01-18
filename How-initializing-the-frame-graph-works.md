@@ -289,6 +289,39 @@ The function `BuildReadWriteSubresourceSpans()` creates these sets in the form o
 After iterating over all passes, the function sorts all generated spans of input and output resource ids for passes.
 
 **Building the adjacency list**
-Once we have the sorted spans of input and output resource id, we can quickly check if two passes are adjacent.
+Once we have the sorted spans of input and output resources for each pass, we can quickly check if two passes are adjacent. To do this, we simultaneously iterate over an input span of one pass and an output span of the other pass. If they have at least one common element, the pass with the input span is adjacent to the pass with the output span. This check is implemented in `ModernFrameGraphBuilder::SpansIntersect()` function.
+
+To build the adjacency list, we iterate over all passes, and for each pass we iterate all other passes. For each pair of passes, we check if the input and output resource spans intersect, and if they do, we add the pair of passes to the adjacency list. This is done in `ModernFrameGraphBuilder::BuildAdjacencyList()` method.
+
+**Topological sort**
+The next step is the topological sort itself, which is done in the `ModernFrameGraphBuilder::SortRenderPassesByTopology()` function.
+
+First, we allocate the array for "already visited" and "currently processed" flags and recursively traverse the passes array, using `ModernFrameGraphBuilder::TopologicalSortNode()` method. This method uses this array and the adjacency list as the additional info, and calculates the new sorted index for the pass. This index is placed into `inoutPassIndexRemap` array.
+
+Next, we remap the sorted index array from "Old pass index -> Sorted pass index" to "Sorted pass index -> Old pass index". We'll need this information to calculate the dependency levels.
+
+Finally, we put `mTotalPassMetadatas` into the new sorted order.
+
+**Assigning dependency levels**
+When render passes are sorted in topological order, we can calculate the dependency level for each pass. This is done in `ModernFrameGraphBuilder::AssignDependencyLevels()` function.
+
+The algorithm goes as follows:  
+1. Assign the dependency level 0 for each pass;
+2. For each pass with dependency level D, recursively iterate over all adjacent passes. For each adjacent pass with dependency level A, assign the new dependency level A' = max(A, D + 1).
+
+The adjacency list that we have stores the old pass indices, before the topological sort. This is why we need the "Sorted pass index -> Old pass index" mapping information. The function `AssignDependencyLevels()` uses this information along with the old adjacency list.
+
+**Sorting render passes by the dependency level**
+The final step in pass sorting is the sort by dependency level. We need this to create separate blocks of render pass objects for each dependency level, which enables us independent multithreaded processing.
+
+This step is done in `ModernFrameGraphBuilder::SortRenderPassesByDependency()` function. It's as simple as calling `std::stable_sort()` with the dependency level as the key.
+
+After finishing this step, the builder knows the final order of render pass objects.
+
+## Initializing augmented data 
+The function `InitAugmentedData()` initializes various information both for the further frame graph building and final frame graph traversal:
+— Marking the passes that use dedicated compute and copy queues;
+— Creating the blocks of render pass objects with the same dependency level;
+— Initializing the links between subresource nodes belonging to a single resource;
 
 To be continued...
