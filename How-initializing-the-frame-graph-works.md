@@ -320,10 +320,27 @@ After finishing this step, the builder knows the final order of render pass obje
 
 ## Initializing augmented data 
 The function `InitAugmentedData()` initializes various information both for the further frame graph building and final frame graph traversal:
-— Marking the passes that use dedicated compute and copy queues;
+— Marking the passes to use dedicated compute and copy queues;
 — Creating the blocks of render pass objects with the same dependency level;
 — Initializing the links between subresource nodes belonging to a single resource;
-— Amplifying the pass objects so for a single object corresponds to a single frame for multi-frame passes;
+— Amplifying the multi-frame pass objects so a single pass object corresponds to a single frame;
 — Initializing API-specific subresource data.
+
+*Marking the passes to use dedicated queues*
+Remember that render pass objects store the queue type in `PassMetadata::Class` member. The function `AdjustPassClasses()` finds the optimal queue type for each pass and assigns it to each pass object.
+
+Currently SolarTears doesn't support async compute and async copy, so `AdjustPassClasses()` simply assigns `RenderPassClass::Graphics` to each pass object.
+
+*Creating the spans of pass objects with the same dependency level*
+Frame graph [stores](https://github.com/Sixshaman/SolarTears/wiki/How-the-frame-graph-works#dependency-level-storage) separate spans for the passes with different dependency levels. The function `ModernFrameGraphBuilder::BuildPassSpans()` creates these spans in the frame graph.
+
+Since we've previously sorted the passes by the dependency level, the task is trivial. We iterate over all passes and for ith pass we compare the dependency level to the level of (i-1)th pass. If they differ, we add the new span to the list.
+
+*Initializing the links between subresource nodes*
+Most passes need to know the states of their subresources in the previous and the next passes. To make it possible, each subresource node stores the indices of the nodes for the previous and the next pass. These indices are `SubresourceMetadataNode::PrevPassNodeIndex` and `SubresourceMetadataNode::NextPassNodeIndex`, respectively.
+
+At this point of the build process, these indices are not yet initialized. The function `ModernFrameGraphBuilder::ValidateSubresourceLinks()` initializes them.
+
+Because we previously sorted the passes in topological order, having pass A ordered before pass B means frame graph executes pass A before pass B. This means that subresource nodes referred by these passes should have the same order.
 
 To be continued...
