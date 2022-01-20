@@ -341,6 +341,21 @@ Most passes need to know the states of their subresources in the previous and th
 
 At this point of the build process, these indices are not yet initialized. The function `ModernFrameGraphBuilder::ValidateSubresourceLinks()` initializes them.
 
-Because we previously sorted the passes in topological order, having pass A ordered before pass B means frame graph executes pass A before pass B. This means that subresource nodes referred by these passes should have the same order.
+Because we have sorted the passes in topological order, having pass A ordered before pass B means frame graph executes pass A before pass B. In turn, it means subresource nodes referred by these passes should have the same order.
+
+To initialize the links between subresource nodes, we iterate over all subresource nodes for each render pass in topological order. To keep track of the subresource node links, we create an array to store the last found subresource node for each resource. For each subresource in the loop iteration we check this last node found. This is the subresource node for the previous pass, which we use to initialize `PrevPassNodeIndex` of the current subresource node and `NextPassNodeIndex` of the last subresource node.
+
+After iterating over the passes, we need to connect the last and the final subresource nodes in each resource, making each resource's linked list circular. This is simple: after we iterated over all passes, the final subresource nodes for each resource are stored in the last subresource node array. And all subresource nodes that don't have `PrevPassNodeIndex` initialized are the first nodes of the resource. We use this information and traverse the subresource nodes again to initialize the circular links.
+
+*Amplifying multi-frame passes and resources*
+Perhaps the most complex part of `ModernFrameGraphBuilder` is resource and pass amplification. This is done in `ModernFrameGraphBuilder::AmplifyResourcesAndPasses()` function. The function has four major steps:  
+1) Preparing the resource remap information;  
+2) Amplifying resources;  
+3) Amplifying render passes;  
+4) Amplifying subresources.  
+
+The last step is what makes the function complicated. We've already initialized the links between subresource nodes in the previous step, and these links must be preserved in the amplified version. Moreover, in multi-frame contexts the links between subresources should be *cross-resource*: the `NextPassNodeIndex` of the final subresource node in the resource should point to the first node of the next frame resource. This is the reason we can't initialize the links after amplifying the resources; once we've done it, all context about inter-frame connection between resources is lost.
+
+The function starts with preparing the resource remap information. For each resource in the frame graph, it records the total frame count. Since we [can't connect](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#connecting-multi-frame-passes) M-frame pass to N-frame pass, we check that no resource has different non-1 frame count in multiple passes. We store the frame count for each regular resource and for the backbuffer resource.
 
 To be continued...
