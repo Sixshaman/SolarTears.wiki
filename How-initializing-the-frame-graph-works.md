@@ -356,6 +356,14 @@ Perhaps the most complex part of `ModernFrameGraphBuilder` is resource and pass 
 
 The last step is what makes the function complicated. We've already initialized the links between subresource nodes in the previous step, and these links must be preserved in the amplified version. Moreover, in multi-frame contexts the links between subresources should be *cross-resource*: the `NextPassNodeIndex` of the final subresource node in the resource should point to the first node of the next frame resource. This is the reason we can't initialize the links after amplifying the resources; once we've done it, all context about inter-frame connection between resources is lost.
 
-The function starts with preparing the resource remap information. For each resource in the frame graph, it records the total frame count. Since we [can't connect](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#connecting-multi-frame-passes) M-frame pass to N-frame pass, we check that no resource has different non-1 frame count in multiple passes. We store the frame count for each regular resource and for the backbuffer resource.
+The function starts with preparing the _resource remap_ list. For each non-amplified resource, this list stores the span of amplified resource copies.  
+
+To do it, we check all resources referred by each pass, and for each resource we record the total frame count. Since we [can't connect](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#connecting-multi-frame-passes) an M-frame pass to an N-frame pass, we check that no resource has different non-1 frame count in multiple passes. The frame counts are recorded into span sizes in the resource remap list.
+
+Next, we amplify the resources. We iterate over all resources and create [Frame Count] copies of each resource. The base index of each amplified resource gets recorded into the resource remap list.
+
+Next, we amplify the render passes. This step is trickier. Since passes can contain several multi-frame resources, we need to take each resource into account to find the total number of pass copies needed. Also, because frame graph [distinguishes](https://github.com/Sixshaman/SolarTears/wiki/How-the-frame-graph-works#multi-frame-pass-storage) between swapping the passes linearly or by the backbuffer index, we need to find the pass' swap type. Both tasks are handled by `ModernFrameGraphBuilder::FindFrameCountAndSwapType()` function.
+
+This function iterates over all resources referenced by the pass and calculates the total frame count as the least common multiplier of resources' frame counts. It also checks `TextureSourceType` member to see if the resource is a backbuffer, and if so, it sets the pass swap type to swap per backbuffer index. These values are used to initialize the entries of `mFrameSpansPerRenderPass` of the frame graph.
 
 To be continued...
