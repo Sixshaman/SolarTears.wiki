@@ -366,4 +366,16 @@ Next, we amplify the render passes. This step is trickier. Since passes can cont
 
 This function iterates over all resources referenced by the pass and calculates the total frame count as the least common multiplier of resources' frame counts. It also checks `TextureSourceType` member to see if the resource is a backbuffer, and if so, it sets the pass swap type to swap per backbuffer index. These values are used to initialize the entries of `mFrameSpansPerRenderPass` of the frame graph.
 
+The final and most complex part is amplifying the subresources. First, we do some preparation: allocate the memory for all new nodes, and for each non-amplified subresource record the pass index that owned it.
+
+After that, we need to initialize three members of each subresource node: `PrevPassNodeIndex`, `NextPassNodeIndex` and `ResourceMetadataIndex`. To do it, we iterate over all amplified subresource nodes. For each node we:  
+1. Obtain the data for the corresponding non-amplified subresource node;  
+2. Initialize the node's resource metadata index, using the resource remap list and `ResourceMetadataIndex` of the non-amplified subresource node;  
+3. Find the correct index of the amplified subresource node for the previous pass;  
+4. Initialize the node's `PrevPassNodeIndex` and the previous node's `NextPassNodeIndex`;  
+5. Find the correct index of the amplified subresource node for the next pass;  
+6. Initialize the node's `NextPassNodeIndex` and the next node's `PrevPassNodeIndex`.
+
+Steps 3 and 5 are tricky. The previous and the next pass for the subresource can be in a different frame. The previous pass can also be multi-frame, while this pass is not. Same for the next pass. These situations force us to compose the sets of rules for finding the previous or the next subresource index. These sets of rules are implemented in `CalcAmplifiedPrevSubresourceIndex()` and `CalcAmplifiedNextSubresourceIndex()` functions, respectively.
+
 To be continued...
