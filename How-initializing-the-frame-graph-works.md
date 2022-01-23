@@ -322,8 +322,8 @@ This step is done in `ModernFrameGraphBuilder::SortRenderPassesByDependency()` f
 After finishing this step, the builder knows the final order of render pass objects.
 
 ## Initializing augmented data 
-The function `InitAugmentedPassData()` initializes various information both for the further frame graph building and final frame graph traversal:
-— Marking the passes to use dedicated compute and copy queues;
+The function `InitAugmentedPassData()` initializes various information both for the further frame graph building and final frame graph traversal:  
+— Marking the passes to use dedicated compute and copy queues;  
 — Creating the blocks of render pass objects with the same dependency level.
 
 **Marking the passes to use dedicated queues**  
@@ -336,6 +336,8 @@ Frame graph [stores](https://github.com/Sixshaman/SolarTears/wiki/How-the-frame-
 
 Since we've previously sorted the passes by the dependency level, the task is trivial. We iterate over all passes and for ith pass we compare the dependency level to the level of (i-1)th pass. If they differ, we add the new span to the list.
 
+After this step, we have most of the data for render pass objects initialized.
+
 ## Initializing the linked lists of subresources
 Most passes need to know the states of their subresources in the previous and the next passes. To make it possible, each subresource node stores the indices of the nodes for the previous and the next pass. These indices are `SubresourceMetadataNode::PrevPassNodeIndex` and `SubresourceMetadataNode::NextPassNodeIndex`, respectively.
 
@@ -346,6 +348,8 @@ Because we have sorted the passes in topological order, having pass A ordered be
 To initialize the links between subresource nodes, we iterate over all subresource nodes for each render pass in topological order. To keep track of the subresource node links, we create an array to store the last found subresource node for each resource. For each subresource in the loop iteration we check this last node found. This is the subresource node for the previous pass, which we use to initialize `PrevPassNodeIndex` of the current subresource node and `NextPassNodeIndex` of the last subresource node.
 
 After iterating over the passes, we need to connect the last and the final subresource nodes in each resource, making each resource's linked list circular. This is simple: after we iterated over all passes, the final subresource nodes for each resource are stored in the last subresource node array. And all subresource nodes that don't have `PrevPassNodeIndex` initialized are the first nodes of the resource. We use this information and traverse the subresource nodes again to initialize the circular links.
+
+After this step, we have a linked list of subresources for each resource, and can traverse it both ways.
 
 ## Amplifying multi-frame passes and resources
 Perhaps the most complex part of `ModernFrameGraphBuilder` is resource and pass amplification. This is done in `ModernFrameGraphBuilder::AmplifyResourcesAndPasses()` function. The function has four major steps:  
@@ -382,5 +386,11 @@ After that, we need to initialize three members of each subresource node: `PrevP
 
 Steps 3 and 5 are tricky. The previous and the next pass for the subresource can be in a different frame. The previous pass can also be multi-frame, while this pass is not. Same for the next pass. These situations force us to compose the sets of rules for finding the previous or the next subresource index, knowing the current subresource index. These sets of rules are implemented in `CalcAmplifiedPrevSubresourceIndex()` and `CalcAmplifiedNextSubresourceIndex()` functions, respectively.
 
-The functions take the non-amplified index of the subresource's current pass, the non-amplified index of the subresource's previous/next pass, the frame index of the subresource's current pass, and the per-pass subresource id of the subresource's previous/next pass. The functions allocate [helper subresource nodes](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#helper-subresources-for-multi-frame-passes) if needed.
+The functions take the non-amplified index of the subresource's current pass, the non-amplified index of the subresource's previous/next pass, the frame index of the subresource's current pass, and the per-pass subresource id of the subresource's previous/next pass. The functions allocate [helper subresource nodes](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#helper-subresources-for-multi-frame-passes) if needed. They return the index of the requested subresource node.
 
+We have three major cases:
+— Both current subresource's pass and previous/next subresource's pass have the same number of frames;
+— The two passes have different number of frames, but the connection between subresources lies within the same frame;
+— The two passes have different number of frames, and the connection between subresources crosses the frame bounds.
+
+To be continued...
