@@ -392,9 +392,9 @@ In the preparation above, we recorded non-amplified pass index for each non-ampl
 
 The functions `CalcAmplifiedPrevSubresourceIndex()` and `CalcAmplifiedNextSubresourceIndex()` take the non-amplified index of the subresource's current pass, the non-amplified index of the subresource's previous/next pass, the frame index of the subresource's current pass, and the per-pass subresource id of the subresource's previous/next pass. The functions allocate [helper subresource nodes](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#helper-subresources-for-multi-frame-passes) if needed. They return the index of the requested subresource node.
 
-We have three major cases:
-— Both current subresource's pass and previous/next subresource's pass have the same number of frames;
-— The two passes have different number of frames, but the connection between subresource nodes lies within the same frame;
+We have three major cases:  
+— Both current subresource's pass and previous/next subresource's pass have the same number of frames;  
+— The two passes have different number of frames, but the connection between subresource nodes lies within the same frame;  
 — The two passes have different number of frames, and the connection between subresource nodes crosses the frame bounds.
 
 The first case is easy, since two passes are always in sync. No matter the number of frames, the two adjacent subresource nodes always stay adjacent.
