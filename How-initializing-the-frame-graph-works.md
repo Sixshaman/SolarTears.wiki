@@ -48,11 +48,11 @@ To make a pass write data directly into backbuffer, add an entry to `mSubresourc
 
 ## Pass parameters
 Each render pass class defines a set of standard parameters. These parameters are defined as `static` member variables and functions in each pass. The parameters are:  
-— `PassType` defines the type of the pass (G-Buffer, Copy, Blur, Depth Prepass, etc.). This parameter is unique for each pass class;
-— `PassClass` defines the minimal queue type for the pass (Graphics/Compute/Copy);
-— `PassSubresourceId` defines all subresource ids in the pass;
-— `ReadSubresourceIds` lists the ids of all subresources used as inputs;
-— `WriteSubresourceIds` lists the ids of all subresources used as outputs.
+— `PassType` defines the type of the pass (G-Buffer, Copy, Blur, Depth Prepass, etc.). This parameter is unique for each pass class;  
+— `PassClass` defines the minimal queue type for the pass (Graphics/Compute/Copy);  
+— `PassSubresourceId` defines all subresource ids in the pass;  
+— `ReadSubresourceIds` lists the ids of all subresources used as inputs;  
+— `WriteSubresourceIds` lists the ids of all subresources used as outputs.  
 
 Each pass also defines a function that returns a string for each per-pass subresource id:
 ```cpp
@@ -384,13 +384,19 @@ After that, we need to initialize three members of each subresource node: `PrevP
 5. Find the correct index of the amplified subresource node for the next pass;  
 6. Initialize the node's `NextPassNodeIndex` and the next node's `PrevPassNodeIndex`.
 
-Steps 3 and 5 are tricky. The previous and the next pass for the subresource can be in a different frame. The previous pass can also be multi-frame, while this pass is not. Same for the next pass. These situations force us to compose the sets of rules for finding the previous or the next subresource index, knowing the current subresource index. These sets of rules are implemented in `CalcAmplifiedPrevSubresourceIndex()` and `CalcAmplifiedNextSubresourceIndex()` functions, respectively.
+Steps 3 and 5 are tricky. The previous and the next pass for the subresource can be in a different frame. The previous pass can also be multi-frame, while this pass can be single-frame. Same for the next pass. These situations force us to compose the sets of rules for finding the previous or the next subresource index, knowing the current subresource index. These sets of rules are implemented in `CalcAmplifiedPrevSubresourceIndex()` and `CalcAmplifiedNextSubresourceIndex()` functions, respectively.
 
-The functions take the non-amplified index of the subresource's current pass, the non-amplified index of the subresource's previous/next pass, the frame index of the subresource's current pass, and the per-pass subresource id of the subresource's previous/next pass. The functions allocate [helper subresource nodes](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#helper-subresources-for-multi-frame-passes) if needed. They return the index of the requested subresource node.
+First thing to note: the amplification does not change the order of subresource nodes within the pass. For each subresource id in any amplified pass, all frames of the pass refer to the frames of the same subresource. Moreover, the original non-amplified pass used the same subresource id to refer to the same subresource. This means that to calculate the amplified subresource id in the previous pass, we only need to find the index of the amplified previous pass itself, and the same with the next pass.
+
+In the preparation above, we recorded non-amplified pass index for each non-amplified subresource. We can use this information to obtain the non-amplified pass objects for the previous/next and for the current subresource node. We can then find the corresponding amplified pass objects for any frame by using `mFrameSpansPerRenderPass` of the frame graph and the pass frame index.
+
+The functions `CalcAmplifiedPrevSubresourceIndex()` and `CalcAmplifiedNextSubresourceIndex()` take the non-amplified index of the subresource's current pass, the non-amplified index of the subresource's previous/next pass, the frame index of the subresource's current pass, and the per-pass subresource id of the subresource's previous/next pass. The functions allocate [helper subresource nodes](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#helper-subresources-for-multi-frame-passes) if needed. They return the index of the requested subresource node.
 
 We have three major cases:
 — Both current subresource's pass and previous/next subresource's pass have the same number of frames;
-— The two passes have different number of frames, but the connection between subresources lies within the same frame;
-— The two passes have different number of frames, and the connection between subresources crosses the frame bounds.
+— The two passes have different number of frames, but the connection between subresource nodes lies within the same frame;
+— The two passes have different number of frames, and the connection between subresource nodes crosses the frame bounds.
+
+The first case is easy, since two passes are always in sync. No matter the number of frames, the two adjacent subresource nodes always stay adjacent.
 
 To be continued...
