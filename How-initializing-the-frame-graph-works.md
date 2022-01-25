@@ -397,6 +397,7 @@ We have three major cases:
 — The two passes have different number of frames, but the connection between subresource nodes lies within the same frame;  
 — The two passes have different number of frames, and the connection between subresource nodes crosses the frame bounds.
 
-The first case is easy, since two passes are always in sync. No matter the number of frames, the two adjacent subresource nodes always stay adjacent.
+The first case is easy, since two passes are always in sync.
+![PassSync](https://user-images.githubusercontent.com/8112274/151037855-0e4f6894-b4fa-4d7c-adad-b209dffe4170.png)
 
 To be continued...
