@@ -358,46 +358,24 @@ Perhaps the most complex part of `ModernFrameGraphBuilder` is resource and pass 
 3) Amplifying render passes;  
 4) Amplifying subresources.  
 
-The last step is what makes the function complicated. We've already initialized the links between subresource nodes in the previous step, and these links must be preserved in the amplified version. Moreover, in multi-frame contexts the links between subresources should be *cross-resource*: the `NextPassNodeIndex` of the final subresource node in the resource should point to the first node of the next frame resource. This is the reason we can't initialize the links after amplifying the resources; once we've done it, all context about inter-frame connection between resources is lost.
+The last step is what makes the function complicated. We've already initialized the links between subresource nodes in the previous step, and these links must be preserved in the amplified version. Moreover, in multi-frame contexts the links between subresources should be *cross-resource*: two resources belonging to adjacent frames should have their last and first subresource nodes connected. This is the reason we can't make the previous step of initializing the links after amplifying the resources; once we've done it, all context about inter-frame connections is lost.
+
+The terms used here: **non-amplified** pass/resource/subresource refers to the object _before_ this step, **amplified** (range of) passes/resources/subresources refers to all per-frame copies of a single object, and **per-frame** pass/resource/subresource refers to a single copy of the object.
 
 **Preparing the resource remap information**  
-The function starts with preparing the _resource remap_ list. For each non-amplified resource, this list stores the span of amplified resource copies.  
+The function starts with preparing the _resource remap_ list. For each non-amplified resource, this list stores the span of amplified resource copies.
 
 To do it, we check all resources referred by each pass, and for each resource we record the total frame count. Since we [can't connect](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#connecting-multi-frame-passes) an M-frame pass to an N-frame pass, we check that no resource has different non-1 frame count in multiple passes. The frame counts are recorded into span sizes in the resource remap list.
 
 **Amplifying the resources**  
-Next, we amplify the resources. We iterate over all resources and create [Frame Count] copies of each resource. The base index of each amplified resource gets recorded into the resource remap list.
+Next, we amplify the resources. We iterate over all resources and create [Frame Count] copies of each one. The base index of each amplified resource span gets recorded into the resource remap list.
 
 **Amplifying the render pass objects**  
-Next, we amplify the render passes. This step is trickier. Since passes can contain several multi-frame resources, we need to take each resource into account to find the total number of pass copies needed. Also, because frame graph [distinguishes](https://github.com/Sixshaman/SolarTears/wiki/How-the-frame-graph-works#multi-frame-pass-storage) between swapping the passes linearly or by the backbuffer index, we need to find the pass' swap type. Both tasks are handled by `ModernFrameGraphBuilder::FindFrameCountAndSwapType()` function.
+Next, we amplify the render passes. This step is trickier. Since passes can contain several multi-frame resources, we need to take each resource into account to find the total number of per-frame pass copies needed. Also, because frame graph [distinguishes](https://github.com/Sixshaman/SolarTears/wiki/How-the-frame-graph-works#multi-frame-pass-storage) between swapping the passes linearly or by the backbuffer index, we need to find the pass' swap type. Both tasks are handled by `ModernFrameGraphBuilder::FindFrameCountAndSwapType()` function.
 
 This function iterates over all resources referenced by the pass and calculates the total frame count as the least common multiplier of resources' frame counts. It also checks `TextureSourceType` member to see if the resource is a backbuffer, and if so, it sets the pass swap type to swap per backbuffer index. These values are used to initialize the entries of `mFrameSpansPerRenderPass` of the frame graph.
 
 **Amplifying subresource nodes**  
-The final and most complex part is amplifying the subresources. First, we do some preparation: allocate the memory for all new nodes, and for each non-amplified subresource record the pass index that owned it.
-
-After that, we need to initialize three members of each subresource node: `PrevPassNodeIndex`, `NextPassNodeIndex` and `ResourceMetadataIndex`. To do it, we iterate over all amplified subresource nodes. For each node we:  
-1. Obtain the data for the corresponding non-amplified subresource node;  
-2. Initialize the node's resource metadata index, using the resource remap list and `ResourceMetadataIndex` of the non-amplified subresource node;  
-3. Find the correct index of the amplified subresource node for the previous pass;  
-4. Initialize the node's `PrevPassNodeIndex` and the previous node's `NextPassNodeIndex`;  
-5. Find the correct index of the amplified subresource node for the next pass;  
-6. Initialize the node's `NextPassNodeIndex` and the next node's `PrevPassNodeIndex`.
-
-Steps 3 and 5 are tricky. The previous and the next pass for the subresource can be in a different frame. The previous pass can also be multi-frame, while this pass can be single-frame. Same for the next pass. These situations force us to compose the sets of rules for finding the previous or the next subresource index, knowing the current subresource index. These sets of rules are implemented in `CalcAmplifiedPrevSubresourceIndex()` and `CalcAmplifiedNextSubresourceIndex()` functions, respectively.
-
-First thing to note: the amplification does not change the order of subresource nodes within the pass. For each subresource id in any amplified pass, all frames of the pass refer to the frames of the same subresource. Moreover, the original non-amplified pass used the same subresource id to refer to the same subresource. This means that to calculate the amplified subresource id in the previous pass, we only need to find the index of the amplified previous pass itself, and the same with the next pass.
-
-In the preparation above, we recorded non-amplified pass index for each non-amplified subresource. We can use this information to obtain the non-amplified pass objects for the previous/next and for the current subresource node. We can then find the corresponding amplified pass objects for any frame by using `mFrameSpansPerRenderPass` of the frame graph and the pass frame index.
-
-The functions `CalcAmplifiedPrevSubresourceIndex()` and `CalcAmplifiedNextSubresourceIndex()` take the non-amplified index of the subresource's current pass, the non-amplified index of the subresource's previous/next pass, the frame index of the subresource's current pass, and the per-pass subresource id of the subresource's previous/next pass. The functions allocate [helper subresource nodes](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#helper-subresources-for-multi-frame-passes) if needed. They return the index of the requested subresource node.
-
-We have three major cases:  
-— Both current subresource's pass and previous/next subresource's pass have the same number of frames;  
-— The two passes have different number of frames, but the connection between subresource nodes lies within the same frame;  
-— The two passes have different number of frames, and the connection between subresource nodes crosses the frame bounds.
-
-The first case is easy, since two passes are always in sync.
-![PassSync](https://user-images.githubusercontent.com/8112274/151037855-0e4f6894-b4fa-4d7c-adad-b209dffe4170.png)
+The final and most complex part is amplifying the subresources. First, we do some preparation: allocate the memory for all new nodes, and for each non-amplified subresource record the index of the pass that owned it.
 
 To be continued...
