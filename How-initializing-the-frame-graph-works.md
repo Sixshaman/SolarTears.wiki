@@ -376,6 +376,24 @@ Next, we amplify the render passes. This step is trickier. Since passes can cont
 This function iterates over all resources referenced by the pass and calculates the total frame count as the least common multiplier of resources' frame counts. It also checks `TextureSourceType` member to see if the resource is a backbuffer, and if so, it sets the pass swap type to swap per backbuffer index. These values are used to initialize the entries of `mFrameSpansPerRenderPass` of the frame graph.
 
 **Amplifying subresource nodes**  
-The final and most complex part is amplifying the subresources. First, we do some preparation: allocate the memory for all new nodes, and for each non-amplified subresource record the index of the pass that owned it.
+The final and most complex part is amplifying the subresources. First, we allocate the memory for all new nodes, and for each non-amplified subresource record the index of the pass that owned it. We'll use this information to find the correct per-frame indices of the previous and next passes of the subresource.
+
+After the preparation, we initialize three members of each subresource node: `PrevPassNodeIndex`, `NextPassNodeIndex` and `ResourceMetadataIndex`. To do it, we iterate over all amplified pass spans. For each per-frame pass object in each span we iterate over all allocated subresource nodes. 
+
+To initialize the resouce metadata index of the subresource node, we first find the amplified resource span of the subresource's resource. This resource span is stored in the resource remap list. Using the `ResourceMetadataIndex` of the non-amplified subresource node, we get the resource span of the amplified subresource node. Then we find the resource frame index as <pass frame index> modulo <resource span size>. This is the `ResourceMetadataIndex` of the subresource node.
+
+Finding the correct `PrevPassNodeIndex` and `NextPassNodeIndex` is tricky. The previous and the next pass for the subresource can either be in a different frame or in the same frame. The previous and the next pass can have different number of frames as the current pass. There even are scenarious forcing us to create [helper subresource nodes](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#helper-subresources-for-multi-frame-passes).
+
+First thing to note: the amplification does not change the order of subresource nodes within the pass. All per-frame passes in amplified pass use the same semantics for each input and output subresource. Moreover, the original non-amplified pass uses the same semantics for its subresource too. This means that to calculate per-frame subresource id in the previous/next pass, we only need to find the per-frame index of the previous/next pass itself.
+
+The functions `CalculatePrevPassFrameIndex()` and `CalculateNextPassFrameIndex()` serve this purpose for the previous and the next pass, respectively. Given the non-amplified index of the previous/next pass, the non-amplified index of the current pass, and the frame index of the current pass, they return the correct frame index of the previous/next pass.
+
+Both functions return different results depending if the previous/next pass is within the same frame (i.e. the connection between subresource nodes does not cross frame bounds), or if it's actually in the previous/next frame. In the first case, the current pass frame index is the same as the previous/next pass frame index.
+
+Because we sorted the passes in the order of traversal, we can use non-amplified pass indices to check if two passes belong to the same frame or different frames: 
+— If the previous pass index is LESS than the current pass index, they belong to the same frame.
+— If the previous pass index is GREATER than the current pass index, they belong to different frames.
+— If the next pass index is GREATER than the current pass index, they belong to the same frame.
+— If the next pass index is LESS than the current pass index, they belong to different frames.
 
 To be continued...
