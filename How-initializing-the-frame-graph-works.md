@@ -399,8 +399,8 @@ Because we sorted the passes in the order of traversal, we can use non-amplified
 ![FramesPrevNext](https://user-images.githubusercontent.com/8112274/151698048-a2cb5eae-a12d-465f-8bb4-5b73315f946d.png)
 
 If two passes belong to the same frame, the current pass frame index is the same as the previous/next pass frame index. Otherwise in the general case, the previous/next pass frame index is calculated with a formula:  
-`Previous pass frame index = (Current pass frame index - 1) modulo Common frame count`  
-`Next     pass frame index = (Current pass frame index + 1) modulo Common frame count`  
+`<Previous pass frame index> = (<Current pass frame index> - 1) modulo <Common frame count>`  
+`<Next pass frame index> = (<Current pass frame index> + 1) modulo <Common frame count>`  
 
 Where CommonPassFrameCount is _least common multiplier_ of frame counts of two passes.
 
