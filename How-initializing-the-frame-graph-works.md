@@ -402,6 +402,6 @@ If two passes belong to the same frame, the current pass frame index is the same
 `<Previous pass frame index> = (<Current pass frame index> - 1) modulo <Common frame count>`  
 `<Next pass frame index> = (<Current pass frame index> + 1) modulo <Common frame count>`  
 
-Where CommonPassFrameCount is _least common multiplier_ of frame counts of two passes.
+Where _common frame count_ is the least common multiplier of frame counts of two passes.
 
 To be continued...
