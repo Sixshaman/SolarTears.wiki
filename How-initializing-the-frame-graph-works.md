@@ -388,12 +388,20 @@ First thing to note: the amplification does not change the order of subresource 
 
 The functions `CalculatePrevPassFrameIndex()` and `CalculateNextPassFrameIndex()` serve this purpose for the previous and the next pass, respectively. Given the non-amplified index of the previous/next pass, the non-amplified index of the current pass, and the frame index of the current pass, they return the correct frame index of the previous/next pass.
 
-Both functions return different results depending if the previous/next pass is within the same frame (i.e. the connection between subresource nodes does not cross frame bounds), or if it's actually in the previous/next frame. In the first case, the current pass frame index is the same as the previous/next pass frame index.
+Both functions return different results depending if the previous/next pass is within the same frame (i.e. the connection between subresource nodes does not cross frame bounds), or if it's actually in the previous/next frame.
 
-Because we sorted the passes in the order of traversal, we can use non-amplified pass indices to check if two passes belong to the same frame or different frames: 
-— If the previous pass index is LESS than the current pass index, they belong to the same frame.
-— If the previous pass index is GREATER than the current pass index, they belong to different frames.
-— If the next pass index is GREATER than the current pass index, they belong to the same frame.
+Because we sorted the passes in the order of traversal, we can use non-amplified pass indices to check if two passes belong to the same frame or different frames:  
+— If the previous pass index is LESS than the current pass index, they belong to the same frame.  
+— If the previous pass index is GREATER than the current pass index, they belong to different frames.  
+— If the next pass index is GREATER than the current pass index, they belong to the same frame.  
 — If the next pass index is LESS than the current pass index, they belong to different frames.
+
+![FramesPrevNext](https://user-images.githubusercontent.com/8112274/151698048-a2cb5eae-a12d-465f-8bb4-5b73315f946d.png)
+
+If two passes belong to the same frame, the current pass frame index is the same as the previous/next pass frame index. Otherwise in the general case, the previous/next pass frame index is calculated with a formula:  
+`Previous pass frame index = (Current pass frame index - 1) modulo Common frame count`  
+`Next     pass frame index = (Current pass frame index + 1) modulo Common frame count`  
+
+Where CommonPassFrameCount is _least common multiplier_ of frame counts of two passes.
 
 To be continued...
