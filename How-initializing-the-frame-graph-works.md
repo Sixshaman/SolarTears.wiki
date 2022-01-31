@@ -404,4 +404,22 @@ If two passes belong to the same frame, the current pass frame index is the same
 
 Where _common frame count_ is the least common multiplier of frame counts of two passes.
 
+Moving on. There are two possible cases for the frame index we just obtained: the previous/next pass either has enough frames for this index to be valid, or not. In the first case, we take the per-frame pass object with this pass index, take its subresource node span, and get the necessary subresource. That's it! This is the per-frame previous/next subresource node.
+
+If the previous/next pass does not have enough frames, we need to create a [helper subresource node](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#helper-subresources-for-multi-frame-passes) for every possible extra frame. The function `AllocateHelperSubresourceSpan()` allocates the necessary number of helper subresources, using a given subresource as a template. The helper subresource with the extra frame index is the per-frame previous/next subresource that we need.
+
+After finding previous/next subresource, we connect it to the current subresource, initializing `PrevPassNodeIndex` and `NextPassNodeIndex` of two subresource. If frame graph description is complete, these values should be initialized for all subresources after amplification.
+
+After this step, we have all per-frame passes and resources initialized.
+
+## Initializing additional resource data
+The function `InitAugmentedResourceData()` initializes the various resource- and subresource-related data:  
+— Head subresource nodes for each resource;  
+— API-specific data for each subresource.
+
+** Initializing resource head nodes **
+To traverse all subresources of a given resource, we need to know at least one node of the subresourse linked list. We store this index in `HeadNodeIndex` member of each resource.
+
+For convenience, `HeadNodeIndex` always refers to the earliest used subresouce. Using the fact that passes and their subresource spans are sorted in the order of traversal, we find the earliest subresource node by iterating over all subresources in `mSubresourceMetadataNodesFlat`, and checking if their resource's `HeadNodeIndex` is initialized. If it's not, it's the first time we encountered the usage of the resource; we initialize `HeadNodeIndex` with the current index.
+
 To be continued...
