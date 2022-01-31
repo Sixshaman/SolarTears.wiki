@@ -422,4 +422,27 @@ To traverse all subresources of a given resource, we need to know at least one n
 
 For convenience, `HeadNodeIndex` always refers to the earliest used subresouce. Using the fact that passes and their subresource spans are sorted in the order of traversal, we find the earliest subresource node by iterating over all subresources in `mSubresourceMetadataNodesFlat`, and checking if their resource's `HeadNodeIndex` is initialized. If it's not, it's the first time we encountered the usage of the resource; we initialize `HeadNodeIndex` with the current index.
 
+** Initializing API-specific subresource data **
+The function `InitMetadataPayloads()` initializes API-specific subresource information. The function has different implementations in D3D12 and Vulkan. In both cases, it iterates over all pass objects and creates an additional API-specific record for each resource in the pass. The record contains info such as subresource format, pipeline usage flags, miscellaneous flags.
+
+The record is initialized with pass-specific [template functions](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#pass-parameters) defined in each API. 
+
+** Propagating API-specific subresource data **
+Some passes in the previous step don't have enough information to completely initialize API-specific subresource records. For example, the copy pass doesn't know anything about the formats of the input and output resources, besides the fact the formats should be equal. Fortunately, we can *propagate* this data from other subresources.
+
+Two types of propagation are possible: _vertical propagation_ (between two subresources in a single resource) and _horizontal propagation_ (between two subresources in a single pass). The function `PropagateSubresourcePayloadData()` propagates the data in both ways, continuing until no data is propagated on the iteration.
+
+The vertical propagation is implemented in API-specific `PropagateSubresourcePayloadDataVertically()` function. Both in D3D12 and Vulkan, we propagate the data from an earlier subresource to a later subresource. 
+
+For example, consider a resource accessed by two passes. The first pass specifies RGBA8 format for the subresource, the second pass doesn't specify any. We **vertically propagate** RGBA8 from the first subresource to the second one, specifying that it should also use the same format.
+
+The horizontal propagation is implemented in API-specific `PropagateSubresourcePayloadDataHorizontally()` function. In both D3D12 and Vulkan it has a different implementation for each pass.
+
+For example, consider a copy pass. Suppose the input subresource has RGBA8 format, and the output subresource has unspecified format. We know that output subresource should have the same format as the input subresource. Hence, we **horizontally propagate** RGBA8 from the input subresource to the output subresource.
+
+After this step, we have everything ready for the actual initialization of the real frame graph data.
+
+## Creating the resource objects
+The meaning of a "resource" we've been using up to this point is close to D3D12's `ID3D12Resource*` and Vulkan's `VkImage`. The meaning of a "subresource" is close to D3D12's texture descriptor and Vulkan's `VkImageView`. 
+
 To be continued...
