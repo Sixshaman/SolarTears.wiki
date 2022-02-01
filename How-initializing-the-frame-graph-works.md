@@ -471,10 +471,26 @@ This concludes the description of `ModernFrameGraphBuilder::Build()` function.
 # API-specific frame graph builders
 The classes `D3D12::FrameGraphBuilder` and `Vulkan::FrameGraphBuilder` implement the API-specific frame graph builder needs: storing specific per-subresource data, creating the actual pass objects, resource objects, and barriers.
 
+Both API-specific builders have a `Build()` function that takes a `FrameGraphDescription` and an additional `FrameGraphBuildInfo` parameter containing the references to high-level manager objects such as memory manager or shader loader. The function saves these references and passes the work to `ModernFrameGraphBuilder::Build()`.
+
+Both API-specific builders also store additional data records for each subresource node. These records are called `subresource payloads` and stored in `mSubresourceMetadataPayloads` member of each API-specific frame graph. The ith element of `mSubresourceMetadataPayloads` corresponds to ith element of `ModernFrameGraphBuilder::mSubresourceMetadataNodesFlat`.
+
 ## Extended pass parameters
 Each render pass [defines](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#pass-parameters) a set of standard parameters. These parameters are further extended for each API, again using the template magic. This magic is defined in [D3D12RenderPassDispatchFuncs.hpp](https://github.com/Sixshaman/SolarTears/blob/master/Sources/SolarTears/Rendering/D3D12/FrameGraph/D3D12RenderPassDispatchFuncs.hpp) and [VulkanRenderPassDispatchFuncs.hpp](https://github.com/Sixshaman/SolarTears/blob/master/Sources/SolarTears/Rendering/Vulkan/FrameGraph/VulkanRenderPassDispatchFuncs.hpp). Each file defines:  
 — The function `MakeUniquePass()` to create a `unique_ptr` of the pass of given type;  
 — The function `RegisterPassSubresources()` to initialize the API-specific subresource metadata in a pass;  
 — The function `PropagateSubresourceInfos()` to [horizontally propagate](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#initializing-additional-resource-data) the subresource metadata within a pass.
+
+## Obtaining subresource information
+To create render pass objects, we often need subresource-specific information. In particular, a render pass might need the resource objects or the subresource formats. This data is managed by the frame graph builder.
+
+To provide the necessary data to each pass object, each API-specific builder defines a set of functions to obtain the data for the given subresource in a given pass:  
+— `GetRegisteredResource()` returns the texture object associated with the subresource;  
+— `GetRegisteredSubresource()` (Vulkan) and `GetRegisteredSubresource(SrvUav|Rtv|Dsv)()` (D3D12) return the view/descriptor associated with the subresource;  
+— Other `GetRegisteredSubresource*()` functions return the subresource-specific data (format, state, etc.);  
+— `GetPreviousPassSubresource*()` functions return the subresource-specific data for the previous pass of the subresource;  
+— `GetNextPassSubresource*()` functions return the subresource-specific data for the next pass of the subresource.
+
+Each API-specific builder defines its own set of functions like this. All functions are implemented similarly. They findd the flat subresource index for the given pass + per-pass subresource index combination, and take the necessary data from `mSubresourceMetadataPayloads` or `mSubresourceMetadataNodesFlat`.
 
 To be continued...
