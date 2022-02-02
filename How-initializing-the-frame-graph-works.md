@@ -527,4 +527,8 @@ The only currently possible flag is `TextureFlagBarrierCommonPromoted`, indicati
 Each pass can access the current format and the previous, current and next state of any of its subresources, using the [corresponding functions](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#obtaining-subresource-information).
 
 ## Subresource metadata propagation in D3D12 frame graph builder
+The horizontal [subresource metadata propagation]([propagation](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#initializing-additional-resource-data) is specific for each pass. Each D3D12 render pass defines a `PropagateSubresourceInfos()` function, which infers the metadata of pass subresources from other pass subresources.
+
+On the other hand, the vertical propagation is implemented in the frame graph builder. It follows a set of rules.
+
 To be continued...
