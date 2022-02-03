@@ -527,8 +527,22 @@ The only currently possible flag is `TextureFlagBarrierCommonPromoted`, indicati
 Each pass can access the current format and the previous, current and next state of any of its subresources, using the [corresponding functions](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#obtaining-subresource-information).
 
 ## Subresource metadata propagation in D3D12 frame graph builder
-The horizontal [subresource metadata propagation]([propagation](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#initializing-additional-resource-data) is specific for each pass. Each D3D12 render pass defines a `PropagateSubresourceInfos()` function, which infers the metadata of pass subresources from other pass subresources.
+The horizontal [subresource metadata propagation]([propagation](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#initializing-additional-resource-data) is specific for each pass. Each D3D12 render pass defines a `PropagateSubresourceInfos()` function, which translates the metadata from pass subresources to other pass subresources.
 
-On the other hand, the vertical propagation is implemented in the frame graph builder. It follows a set of rules.
+On the other hand, the vertical propagation is implemented in the function `PropagateSubresourcePayloadDataVertically()` of the frame graph builder. The function iterates over all subresources of a given resource, and translates the metadata from each subresource to the next subresource. The translation follows the set of rules:  
+1. If the next subresource has unspecified format, we translate the format from the current subresource to the next subresource.
+2. If the current subresource has COMMON state, and the next subresource's state allows the [common state promotion](https://docs.microsoft.com/en-us/windows/win32/direct3d12/using-resource-barriers-to-synchronize-resource-states-in-direct3d-12#common-state-promotion), we mark the next subresource with `TextureFlagBarrierCommonPromoted` flag.  
+3. If the current subresource is marked with `TextureFlagBarrierCommonPromoted`, and we don't call `ExecuteCommandLists()` before using the next subresource, and two subresources have the same state, the next subresource state should still count as "promoted from common". So we mark the next subresource with `TextureFlagBarrierCommonPromoted` too.  
+4. If the current subresource is marked with `TextureFlagBarrierCommonPromoted`, and we call `ExecuteCommandLists()` call between subresource usages, and the current resource state is read-only, the resource state implicitly decays to COMMON. So if the next resource state is again promoteable from COMMON, we mark the next subresource with `TextureFlagBarrierCommonPromoted`.
+
+We check for `ExecuteCommandLists()` call between subresource usages by checking the pass queue type of each subresource. If they are different, there's a definetely a `ExecuteCommandLists()` between the usages, otherwise the frame graph is ill-formed.
+
+## Creating the textures in D3D12 frame graph builder
+The creation of `ID3D12Resource*` texture objects happens in three major steps:
+— Initializing the `D3D12_RESOURCE_DESC1` for each resource to create;
+— Allocating a single heap for all resources;
+— Creating each resource using `ID3D12Device8::CreatePlacedResource1()`.
+
+To initialize the resouce descs, we iterate over all `ResourceMetadata` records in the frame graph. For each non-backbuffer record we calculate several things.
 
 To be continued...
