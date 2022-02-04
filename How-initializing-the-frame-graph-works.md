@@ -107,12 +107,11 @@ struct SubresourceMetadataNode
 	uint32_t NextPassNodeIndex;     //The index of the same resources metadata used in the next pass
 	uint32_t ResourceMetadataIndex; //The index of ResourceMetadata associated with the subresource
 
-	uint32_t        ImageViewHandle; //The id of the subresource in the frame graph texture view list
-	RenderPassClass PassClass;       //The pass class (Graphics/Compute/Copy) that uses the node
+	RenderPassClass PassClass; //The pass class (Graphics/Compute/Copy) that uses the node
 };
 ```
 
-The members `PrevPassNodeIndex` and `NextPassNodeIndex` are indices of the subresource in the previous and the next passes, respectively. The member `ResourceMetadataIndex` is the index of the resource in the resource list. `ImageViewHandle` is an API-specific "Image view" ID. `PassClass` is the type of pass for the subresource.
+The members `PrevPassNodeIndex` and `NextPassNodeIndex` are indices of the subresource in the previous and the next passes, respectively. The member `ResourceMetadataIndex` is the index of the resource in the resource list. `PassClass` is the type of pass for the subresource.
 
 In debug builds, the pass and resource names are also stored in the subresource to simplify the debugging.
 
@@ -512,12 +511,13 @@ FrameGraph* mD3d12GraphToBuild;
 The function `D3D12::FrameGraphBuilder::Build()` takes a `D3D12::FrameGraphBuildInfo` parameter. We use this parameter to pass `ID3D12Device*` for the D3D12-specific object initialization, `ShaderManager*` for shader loading and root signature creation, and `MemoryManager*` for allocating the memory for frame graph resources. We store these parameters in the frame graph builder.
 
 ## Subresources in D3D12 frame graph builder
-Each subresource payload in D3D12 builder defines the resource format in a pass, the resource state in a pass, and additional flags:
+Each subresource payload in D3D12 builder defines the resource format in a pass, the resource state in a pass, the index of the descriptor in the corresponding heap, and additional flags:
 ```cpp
 struct SubresourceMetadataPayload
 {
 	DXGI_FORMAT           Format;
 	D3D12_RESOURCE_STATES State;
+	UINT32                DescriptorHeapIndex;
 	UINT32                Flags;
 };
 ```
@@ -538,11 +538,92 @@ On the other hand, the vertical propagation is implemented in the function `Prop
 We check for `ExecuteCommandLists()` call between subresource usages by checking the pass queue type of each subresource. If they are different, there's a definetely a `ExecuteCommandLists()` between the usages, otherwise the frame graph is ill-formed.
 
 ## Creating the textures in D3D12 frame graph builder
-The creation of `ID3D12Resource*` texture objects happens in three major steps:
+The implementation of `CreateTextures()` in the D3D12 builder creates the texture objects in three major steps:
 — Initializing the `D3D12_RESOURCE_DESC1` for each resource to create;
 — Allocating a single heap for all resources;
 — Creating each resource using `ID3D12Device8::CreatePlacedResource1()`.
 
-To initialize the resouce descs, we iterate over all `ResourceMetadata` records in the frame graph. For each non-backbuffer record we calculate several things.
+To initialize the resouce descs, we iterate over all `ResourceMetadata` records in the frame graph. We skip the backbuffer resources, because swapchain manages their creation instead of the frame graph. For each resource, we also need to iterate over all its subresources to fill a few gaps:  
+1. The resource flags should include all possible states of the resource;  
+2. The resource format should be `TYPELESS` if at least two subresources have different formats;  
+3. For resources used as RTV or DSV, we want to know the format for the `pOptimizedClearValue` parameter in `CreatePlacedResource()`.
+
+For non-`TYPELESS` resources, the format for `pOptimizedClearValue` is the same as the format in `D3D12_RESOURCE_DESC`. For `TYPELESS` DSV resources, we can calculate the depth-stencil format value from the typeless one. However, for RTV resources it's different. For example, if the resource format is R16_TYPELESS, we don't know if `pOptimizedClearValue` should contain `R16_UNORM` or `R16_FLOAT`. Because of this, we create a separate array for the optimized clear formats for typeless resources.
+
+In addition, we mark each DSV resource with `D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE`, if we never use it as a shader resource.
+
+After creating the list of resource descs, we allocate the memory for all resources, using `D3D12::MemoryManager`.
+
+In the final step of creating the resources, we iterate over all `ResourceMetadata` records again. We check again if the resource is a backbuffer; if it is, we grab an image from the swapchain. Otherwise, we take the `D3D12_RESOURCE_DESC` we filled earlier for the resource and create an `ID3D12Resource*` object. In both cases, we add the resource to the frame graph resource list.
+
+## Creating the descriptors in D3D12 frame graph builder
+The implementation of `CreateTextureViews()` in D3D12 frame graph builder creates SRV/UAV/RTV/DSV descriptors for the frame graph subresources. We only create new descriptors if necessary: two subresources within a resource with the same format and same usage share the descriptor, and some resource states (i.e. COPY_DEST) do not need a descriptor at all.
+
+The frame graph manages the descriptor heaps of all three types: RTV, DSV and CBV/SRV/UAV. The last one is non-shader-visible and is only [used as backup storage](https://github.com/Sixshaman/SolarTears/wiki/How-the-frame-graph-works#api-specific-descriptor-storage). The descriptor heap manager copies the descriptors from this heap to the shader visible heap after the frame graph initialization. This feature lets us manage the scene and frame graph descriptors separately.
+
+We create the descriptors in the corresponding heap based on the subresource state:  
+— If the state is `NON_PIXEL_SHADER_RESOURCE` or `PIXEL_SHADER_RESOURCE`, we create an SRV descriptor in the SRV/UAV/CBV heap;  
+— If the state is `UNORDERED_ACCESS`, we create a UAV descriptor in the SRV/UAV/CBV heap;  
+— If the state is `RENDER_TARGET`, we create an RTV descriptor in the RTV heap;  
+— If the state is `DEPTH_READ` or `DEPTH_WRITE`, we create a DSV descriptor in the DSV heap.
+
+[Helper subresources](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#helper-subresources-for-multi-frame-passes) do not have descriptors.
+
+First, we need to find how many descriptors we need to create. For each descriptor heap type, we create a list of subresources. We'll use the ith subresource in each list to create the ith descriptor in the corresponding heap.
+
+We iterate over all resources in the frame graph builder, and for each resource we iterate over its subresources. For each subresource we check the state. If the state requires a descriptor, we check if we already have a descriptor index for this (resource, format, descriptor type) triplet. If we do, assign this descriptor index to the subresource. Otherwise, assign a new one, remember it for this triplet, and store the subresource index in the per-heap subresource list. 
+
+Now when we know the number of descriptors of each type, we create the descriptor heap objects. After that, we iterate over each list of subresources and create the descriptor object of corresponding type in the corresponding heap.
+
+## Creating the barriers in D3D12 frame graph builder
+The functions `CreateBeforePassBarriers()` and `CreateAfterPassBarriers()` create the resource barriers to execute before the given pass and after the given pass, respectively. In both cases, we have a set of rules indicating which barrier we need, and if we need a barrier at all. These rules depend on the on the previous/next resource state, previous/next pass queue, and on the common state promotion.
+
+There are several principles these rules are based on:  
+— If the state of a resource doesn't change between two passes, no barrier is needed;  
+— If the state of a resource changes between two passes, and the rules for [common state promotion/decay](https://docs.microsoft.com/en-us/windows/win32/direct3d12/using-resource-barriers-to-synchronize-resource-states-in-direct3d-12#common-state-promotion) are followed, no barrier is needed;  
+— If the state of a resource changes between two passes, and the subresource does not fall into the category of common state promotion/decay, we need a resource transiton barrier;  
+— If the state of a resource changes between two passes, and two passes have different queue types, the barrier should belong to the pass that recognizes both states.
+— If the state of a resource changes between two passes, and both passes recognize both states, the barrier should belong to the first pass.
+
+The last rule is chosen for consistency, and the opposite choice would have the same effect. These principles create 17 rules for the barrier before pass and 18 rules for the barrier after pass.
+
+For before-pass barriers, we compare each subresource in the pass with the subresource in the previous pass. The rules are:
+1. If both passes have the same queue type, and both subresources have the same resource state, we don't need a barrier.
+2. If both passes have the same queue type, the previous state was PRESENT, and the current subresource is marked as "promoted from common", the state is promoted from PRESENT. We don't need a barrier.
+3. If both passes have the same queue type, and the current state is PRESENT, we have already created the barrier for this pair of subresources for the previous pass.
+4. If both passes have the same queue type in other cases, we create a new transition barrier.
+5. If the command queue switches from Graphics to Compute between passes, and the current subresource is marked as "promoted from common", we don't need a barrier.
+6. If the queue switches from Graphics to Compute, the previous subresource is read-only and marked as "promoted from common", and the current subresource isn't marked as "promoted from common", the subresource state decays to COMMON on the `ExecuteCommandLists()`, but is not promoted again on the new queue. We create a new transition barrier.
+7. If the queue switches from Graphics to Compute, and both subresources have the same resource state, we don't need a barrier.
+8. If the queue switches from Graphics to Compute in other cases, we have already created the barrier for this pair of subresources for the previous pass.
+9. If the queue switches from Compute to Graphics, and the current subresource is marked as "promoted from common", we don't need a barrier.
+10. If the queue switches from Compute to Graphics, the previous subresource is read-only and marked as "promoted from common", and the current subresource isn't marked as "promoted from common", the subresource state decays to COMMON on the `ExecuteCommandLists()`, but is not promoted again on the new queue. We create a new transition barrier.
+11. If the queue switches from Compute to Graphics, and both subresource states are recognized by the compute queue, we have already created the barrier for this pair of subresources for the previous pass.
+12. If the queue switches from Compute to Graphics, and the new state is not recognized by the compute queue, we need a new transition barrier.
+13. If the queue switches from Compute to Graphics, and both subresources have the same resource state, we don't need a barrier.
+14. If the queue switches from Compute or Graphics to Copy, the previous subresource is read-only and marked as "promoted from common", the state decays to COMMON on the `ExecuteCommandLists()` call. Because COMMON is the only valid state on Copy queue, we don't need a barrier.
+15. If the queue switches from Compute or Graphics to Copy in other cases, we have already created the barrier for this pair of subresources for the previous pass.
+16. If the queue switches from Copy to Compute or Graphics, and the current subresource is marked as "promoted from common", we don't need a barrier.
+17. If the queue switches from Copy to Compute or Graphics, and the current subresource is not marked as "promoted from common", we create a new transition barrier.
+
+For after-pass barriers, we compare each subresource in the pass with the subresource in the next pass. The rules are:
+1. If both passes have the same queue type, and both subresources have the same resource state, we don't need a barrier.
+2. If both passes have the same queue type, the current subresource is read-only and marked as "promoted from common", and the next state is PRESENT, the state decays to PRESENT. We don't need a barrier.
+3. If both passes have the same queue type, and the next state is PRESENT in other cases, we need a transition barrier to PRESENT.
+4. If both passes have the same queue type in other cases, we'll create the barrier for this pair of subresources for the next pass. 
+5. If the command queue switches from Graphics to Compute between passes, and the next subresource is marked as "promoted from common", we don't need a barrier.
+6. If the queue switches from Graphics to Compute, the current subresource is read-only and marked as "promoted from common", and the next subresource isn't marked as "promoted from common", the subresource state decays to COMMON on the `ExecuteCommandLists()`, but is not promoted again on the new queue. We'll create the barrier for this pair of subresources for the next pass.
+7. If the queue switches from Graphics to Compute, and both subresources have the same resource state, we don't need a barrier.
+8. If the queue switches from Graphics to Compute in other cases, we need a transition barrier.
+9. If the queue switches from Compute to Graphics, and the next subresource is marked as "promoted from common", we don't need a barrier.
+10. If the queue switches from Compute to Graphics, the current subresource is read-only and marked as "promoted from common", and the next subresource isn't marked as "promoted from common", the subresource state decays to COMMON on the `ExecuteCommandLists()`, but is not promoted again on the new queue. We'll create the barrier for this pair of subresources for the next pass. We don't need a barrier.
+11. If the queue switches from Compute to Graphics, the current subresource is read-only and marked as "promoted from common", and the next subresource state is PRESENT, the state decays to PRESENT. We don't need a barrier.
+12. If the queue switches from Compute to Graphics, and both subresource states are recognized by the compute queue, we need a transition barrier.
+13. If the queue switches from Compute to Graphics, and the new state is not recognized by the compute queue, we need a barrier, but we can't execute it on this queue. We'll create the barrier for this pair of subresources for the next pass.
+14. If the queue switches from Compute to Graphics, and both subresources have the same resource state, we don't need a barrier.
+15. If the queue switches from Compute or Graphics to Copy, the current subresource is read-only and marked as "promoted from common", the state decays to COMMON on the `ExecuteCommandLists()` call. Because COMMON is the only valid state on Copy queue, we don't need a barrier.
+16. If the queue switches from Compute or Graphics to Copy in other cases, we need a new transition barrier.
+17. If the queue switches from Copy to Compute or Graphics, and the next subresource is marked as "promoted from common", we don't need a barrier.
+18. If the queue switches from Copy to Compute or Graphics, and the next subresource is not marked as "promoted from common", we need a barrier, but we can't execute it on this queue. We'll create the barrier for this pair of subresources for the next pass.
 
 To be continued...
