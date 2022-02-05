@@ -539,14 +539,14 @@ We check for `ExecuteCommandLists()` call between subresource usages by checking
 
 ## Creating the textures in D3D12 frame graph builder
 The implementation of `CreateTextures()` in the D3D12 builder creates the texture objects in three major steps:
-— Initializing the `D3D12_RESOURCE_DESC1` for each resource to create;
-— Allocating a single heap for all resources;
-— Creating each resource using `ID3D12Device8::CreatePlacedResource1()`.
+1. Initializing the `D3D12_RESOURCE_DESC1` for each resource to create;
+2. Allocating a single heap for all resources;
+3. Creating each resource using `ID3D12Device8::CreatePlacedResource1()`.
 
 To initialize the resouce descs, we iterate over all `ResourceMetadata` records in the frame graph. We skip the backbuffer resources, because swapchain manages their creation instead of the frame graph. For each resource, we also need to iterate over all its subresources to fill a few gaps:  
-1. The resource flags should include all possible states of the resource;  
-2. The resource format should be `TYPELESS` if at least two subresources have different formats;  
-3. For resources used as RTV or DSV, we want to know the format for the `pOptimizedClearValue` parameter in `CreatePlacedResource()`.
+— The resource flags should include all possible states of the resource;  
+— The resource format should be `TYPELESS` if at least two subresources have different formats;  
+— For resources used as RTV or DSV, we want to know the format for the `pOptimizedClearValue` parameter in `CreatePlacedResource()`.
 
 For non-`TYPELESS` resources, the format for `pOptimizedClearValue` is the same as the format in `D3D12_RESOURCE_DESC`. For `TYPELESS` DSV resources, we can calculate the depth-stencil format value from the typeless one. However, for RTV resources it's different. For example, if the resource format is R16_TYPELESS, we don't know if `pOptimizedClearValue` should contain `R16_UNORM` or `R16_FLOAT`. Because of this, we create a separate array for the optimized clear formats for typeless resources.
 
@@ -555,6 +555,8 @@ In addition, we mark each DSV resource with `D3D12_RESOURCE_FLAG_DENY_SHADER_RES
 After creating the list of resource descs, we allocate the memory for all resources, using `D3D12::MemoryManager`.
 
 In the final step of creating the resources, we iterate over all `ResourceMetadata` records again. We check again if the resource is a backbuffer; if it is, we grab an image from the swapchain. Otherwise, we take the `D3D12_RESOURCE_DESC` we filled earlier for the resource and create an `ID3D12Resource*` object. In both cases, we add the resource to the frame graph resource list.
+
+For each resource we create, we set the `InitialState` parameter of `CreatePlacedResource()` to the state of the last subresource. It effectively puts each resource in "just before the next frame" state.
 
 ## Creating the descriptors in D3D12 frame graph builder
 The implementation of `CreateTextureViews()` in D3D12 frame graph builder creates SRV/UAV/RTV/DSV descriptors for the frame graph subresources. We only create new descriptors if necessary: two subresources within a resource with the same format and same usage share the descriptor, and some resource states (i.e. COPY_DEST) do not need a descriptor at all.
@@ -676,4 +678,35 @@ The vertical propagation is implemented in the frame graph builder. For the give
 
 The last rule ensures that access mask for each subresource covers all possible states between two barriers.
 
+## Creating the images in Vulkan frame graph builder
+The implementation of `CreateTextures()` in the Vulkan builder creates all `VkImage` objects for the frame graph. It happens in four steps:
+1. Creating a `VkImage` object for each non-backbuffer image;
+2. Initializing a `VkImageMemoryBarrier` for each image to set the initial state;
+3. Allocating the memory for all non-backbuffer images;
+4. Executing the resouce state initialization barriers.
+
+To create `VkImage` objects, we need to fill `VkImageCreateInfo` entries for each image. There are two things to consider. First, the usage flags should cover the usages of all subresources. Second, if at least two subresources have different formats, we need to set the `VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT` flag. We iterate over all of subresources of each resource to initialize these values.
+
+After initializing `VkImageCreateInfo`, we create a `VkImage` object and add it to the frame graph resource list. For each non-backbuffer image, we also fill a `VkBindImageMemoryInfo` structure, and initialize an entry in `FrameGraph::mOwnedImageSpans`. This entry in owned image spans marks the image as "managed by frame graph" instead of "managed by swapchain".
+
+We add the backbuffer images directly to the frame graph resource list, without any extra steps.
+
+After that, we initialize the initial state barrier for each image, including backbuffer ones. The barrier sets the resource layout, access mask, and queue family index. We take these values from the last subresource node of each resource, putting each image in "right before the next frame" state.
+
+Next, we initialize the image memory using `Vulkan::MemoryManager` passed in the call to `Build()`. Finally, we record the image barrier calls, and wait for the graphics queue to execute them.
+
+## Creating the image views in Vulkan frame graph builder
+The implementation of `CreateTextureViews()` in `Vulkan::FrameGraphBuilder` creates all `VkImageView` objects for the frame graph subresources. We only create an image view if it's required: some subresource usages don't need an image view object, and two subresources of the same resource can share a `VkImageView` if they have the same format, same access mask, and same subresource slice.
+
+We never create image views for [helper subresources](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#helper-subresources-for-multi-frame-passes).
+
+There is only a handful of cases when we need an image view over an image. We check for them by checking the subresource usage flags. These cases are:  
+— Accessing the image in shaders (`USAGE_SAMPLED_BIT`, `USAGE_STORAGE_BIT`, `USAGE_INPUT_ATTACHMENT_BIT`, `TRANSIENT_ATTACHMENT_BIT`);  
+— Rendering to the image (`COLOR_ATTACHMENT_BIT`, `DEPTH_STENCIL_ATTACHMENT_BIT`, `TRANSIENT_ATTACHMENT_BIT`);  
+— Using the image as fragment density map (`FRAGMENT_DENSITY_MAP_BIT_EXT`);  
+— Using the image as shading rate mask (`SHADING_RATE_ATTACHMENT_BIT_KHR`).
+
+For each resource in the frame graph builder, we iterate over its subresources and check if any of the bits above is set in the usage flags. If it's the case, we check if we already have an image view for this (resource, format, aspect mask) triplet. If we do, we assign the index of this image view to `ImageViewIndex` field of the subresource. Otherwise, we create a new image view, using the `CreateImageView()` helper function.
+
+## Creating the barriers in Vulkan frame graph builder
 To be continued...
