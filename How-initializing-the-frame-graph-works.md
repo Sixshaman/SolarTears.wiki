@@ -585,9 +585,8 @@ There are several principles these rules are based on:
 — If the state of a resource changes between two passes, and the rules for [common state promotion/decay](https://docs.microsoft.com/en-us/windows/win32/direct3d12/using-resource-barriers-to-synchronize-resource-states-in-direct3d-12#common-state-promotion) are followed, no barrier is needed;  
 — If the state of a resource changes between two passes, and the subresource does not fall into the category of common state promotion/decay, we need a resource transiton barrier;  
 — If the state of a resource changes between two passes, and two passes have different queue types, the barrier should belong to the pass that recognizes both states.
-— If the state of a resource changes between two passes, and both passes recognize both states, the barrier should belong to the first pass.
 
-The last rule is chosen for consistency, and the opposite choice would have the same effect.
+In case of ambiguity, where both after-pass barrier for the previous pass and before-pass barrier for the current pass are valid choices, we choose the first option.
 
 For before-pass barriers, we compare each subresource in the pass with the subresource in the previous pass. The rules are:
 1. If both passes have the same queue type, and both subresources have the same resource state, we don't need a barrier.
@@ -709,4 +708,40 @@ There is only a handful of cases when we need an image view over an image. We ch
 For each resource in the frame graph builder, we iterate over its subresources and check if any of the bits above is set in the usage flags. If it's the case, we check if we already have an image view for this (resource, format, aspect mask) triplet. If we do, we assign the index of this image view to `ImageViewIndex` field of the subresource. Otherwise, we create a new image view, using the `CreateImageView()` helper function.
 
 ## Creating the barriers in Vulkan frame graph builder
-To be continued...
+The functions `CreateBeforePassBarriers()` and `CreateAfterPassBarriers()` create the before-pass and after-pass image memory barriers for the given frame graph pass. Both functions create the barrier based on the set of rules. These rules depend on the resource layout change and queue family change.
+
+The general principles for these rules are:
+— If neither queue family nor image layout of the subresource changes between two passes, no barrier is needed;
+— If queue family stays the same, but image layout changes, we need the layout change barrier;
+— If queue family changes, we need a pair of acquire + release barriers.
+
+In case of ambiguity, where both after-pass barrier for the previous pass and before-pass barrier for the current pass are valid choices, we choose the second option.
+
+The aspect mask for the barriers covers the aspect masks of both subresources in each barrier.
+
+For before-pass barriers, we compare each subresource in the pass with the subresource in the previous pass. We don't need a barrier if the current subresource is marked with `TextureFlagAutoBeforeBarrier`, or the previous subresource is marked with `TextureFlagAutoAfterBarrier`. The rules are:
+1. If both subresources have the same image layout and same queue family index, we don't need a barrier.
+2. If both subresources have the same queue family index, and the current subresource has PRESENT layout, we have already created the barrier for this pair of subresources for the previous pass.
+3. If both subresources have the same queue family index, but different image layouts in other cases, we create a layout change barrier.
+4. If two subresources have different queue family indices and the same image layout, we create an image acquire barrier.
+5. If two subresources have different queue family indices and different image layouts, we create an image acquire barrier with the layout change.
+6. If two subresources have different queue family indices and the previous layout was PRESENT, we're transitioning the resource from the dedicated present queue. We create an image acquire barrier.
+7. If two subresources have different queue family indices and the current layout is PRESENT, we're transitioning the resource to the dedicated present queue. We create an image acquire barrier.
+
+For after-pass barriers, we compare each subresource in the pass with the subresource in the next pass. We don't need a barrier if the current subresource is marked with `TextureFlagAutoAfterBarrier`, or the next subresource is marked with `TextureFlagAutoBeforeBarrier`. The rules are:
+1. If both subresources have the same image layout and same queue family index, we don't need a barrier.
+2. If both subresources have the same queue family index, and the next subresource has PRESENT layout, we create a layout change barrier.
+3. If both subresources have the same queue family index, but different image layouts in other cases, we'll create the barrier for this pair of subresources for the next pass.
+4. If two subresources have different queue family indices and the same image layout, we need an image release barrier.
+5. If two subresources have different queue family indices and different image layouts, we create an image release barrier with the layout change.
+6. If two subresources have different queue family indices and the current layout is PRESENT, we're transitioning the resource from the dedicated present queue. We create an image release barrier.
+7. If two subresources have different queue family indices and the next layout is PRESENT, we're transitioning the resource to the dedicated present queue. We create an image release barrier.
+
+# Creating the frame graph 
+After covering the internal details, we'll talk about how to use them.
+
+We recreate the frame graph each time the window resolution changes. The window resize callback calls the `Engine::CreateFrameGraph()` function. In this function we initialize the frame graph config with the new resolution, fill up the frame graph description, and call `Renderer::InitFrameGraph()`.
+
+Both D3D12 and Vulkan renderers recreate their internal `FrameGraph` object, initialize the frame graph builder, and call `Build().` After building the frame graph, the renderers reinitialize their descriptor heaps/descriptor pools. This process will be covered in separate articles.
+
+At this point, the frame graph is ready for traversing.
