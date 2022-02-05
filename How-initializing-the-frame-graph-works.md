@@ -508,7 +508,7 @@ The class stores the reference to the frame graph being initialized:
 FrameGraph* mD3d12GraphToBuild;
 ```
 
-The function `D3D12::FrameGraphBuilder::Build()` takes a `D3D12::FrameGraphBuildInfo` parameter. We use this parameter to pass `ID3D12Device*` for the D3D12-specific object initialization, `ShaderManager*` for shader loading and root signature creation, and `MemoryManager*` for allocating the memory for frame graph resources. We store these parameters in the frame graph builder.
+The function `D3D12::FrameGraphBuilder::Build()` takes a `D3D12::FrameGraphBuildInfo` parameter. We use this parameter to pass `ID3D12Device*` for the D3D12-specific object initialization, `ShaderManager*` for shader loading and root signature creation, and `MemoryManager*` for allocating the memory for frame graph resources. We store these parameters in the frame graph builder and pass the work to `ModernFrameGraphBuilder::Build()`.
 
 ## Subresources in D3D12 frame graph builder
 Each subresource payload in D3D12 builder defines the resource format in a pass, the resource state in a pass, the index of the descriptor in the corresponding heap, and additional flags:
@@ -527,7 +527,7 @@ The only currently possible flag is `TextureFlagBarrierCommonPromoted`, indicati
 Each pass can access the current format and the previous, current and next state of any of its subresources, using the [corresponding functions](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#obtaining-subresource-information).
 
 ## Subresource metadata propagation in D3D12 frame graph builder
-The horizontal [subresource metadata propagation]([propagation](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#initializing-additional-resource-data) is specific for each pass. Each D3D12 render pass defines a `PropagateSubresourceInfos()` function, which translates the metadata from pass subresources to other pass subresources.
+The horizontal [subresource metadata propagation](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#initializing-additional-resource-data) is specific for each pass. Each D3D12 render pass defines a `PropagateSubresourceInfos()` function, which translates the metadata from pass subresources to other pass subresources.
 
 On the other hand, the vertical propagation is implemented in the function `PropagateSubresourcePayloadDataVertically()` of the frame graph builder. The function iterates over all subresources of a given resource, and translates the metadata from each subresource to the next subresource. The translation follows the set of rules:  
 1. If the next subresource has unspecified format, we translate the format from the current subresource to the next subresource.
@@ -585,7 +585,7 @@ There are several principles these rules are based on:
 — If the state of a resource changes between two passes, and two passes have different queue types, the barrier should belong to the pass that recognizes both states.
 — If the state of a resource changes between two passes, and both passes recognize both states, the barrier should belong to the first pass.
 
-The last rule is chosen for consistency, and the opposite choice would have the same effect. These principles create 17 rules for the barrier before pass and 18 rules for the barrier after pass.
+The last rule is chosen for consistency, and the opposite choice would have the same effect.
 
 For before-pass barriers, we compare each subresource in the pass with the subresource in the previous pass. The rules are:
 1. If both passes have the same queue type, and both subresources have the same resource state, we don't need a barrier.
@@ -625,5 +625,55 @@ For after-pass barriers, we compare each subresource in the pass with the subres
 16. If the queue switches from Compute or Graphics to Copy in other cases, we need a new transition barrier.
 17. If the queue switches from Copy to Compute or Graphics, and the next subresource is marked as "promoted from common", we don't need a barrier.
 18. If the queue switches from Copy to Compute or Graphics, and the next subresource is not marked as "promoted from common", we need a barrier, but we can't execute it on this queue. We'll create the barrier for this pair of subresources for the next pass.
+
+# Vulkan frame graph builder
+The class `Vulkan::FrameGraphBuilder` is defined in [VulkanFrameGraphBuilder.hpp](https://github.com/Sixshaman/SolarTears/blob/master/Sources/SolarTears/Rendering/Vulkan/FrameGraph/VulkanFrameGraph.hpp). It implements methods to initialize `Vulkan::FrameGraph`.
+
+The builder stores a reference to the frame graph being initialized:
+```cpp
+FrameGraph* mVulkanGraphToBuild;
+```
+
+The `Build()` function in the Vulkan frame graph takes an additional `Vulkan::FrameGraphBuildInfo` parameter. We use this parameter to pass `InstanceParameters*` and `DeviceParameters*` for extension- and GPU-specific limits, `MemoryManager*` to initialize the resources, `DeviceQueues*` to obtain the queue family indices, and `WorkerCommandBuffers*` to set up the initial resource states. We save these references and pass the work to the `ModernFrameGraphBuilder::Build()`.
+
+## Descriptor validation in Vulkan frame graph builder
+Unlike the D3D12 builder, the Vulkan builder has an additional step of _validating the descriptors_, implemented in `ValidateDescriptors()` function.
+
+The frame graph in Vulkan [stores](https://github.com/Sixshaman/SolarTears/wiki/How-the-frame-graph-works#api-specific-descriptor-storage) all per-pass descriptors in a single large list. Each render pass refers to a range in this list. For several reasons, we can only create this list of descriptors after initializing all passes. The step of validating the desciptors iterates over all passes and initializes the range for each one.
+
+The whole process of Vulkan descriptor management will be described in another article.
+
+## Subresources in Vulkan frame graph builder
+The [subresource payloads](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#subresource-metadata-payloads) in `Vulkan::FrameGraphBuilder` define several Vulkan-specific values for each particular subresource in its pass. These values are image format, aspect flags, layout, usage flags, pipeline stage flags, access flags, frame graph-specific image view index, and miscellaneous flags:
+```cpp
+//Additional Vulkan-specific data for each subresource metadata node
+struct SubresourceMetadataPayload
+{
+	VkFormat           Format;
+	VkImageAspectFlags Aspect;
+
+	VkImageLayout        Layout;
+	VkImageUsageFlags    Usage;
+	VkPipelineStageFlags Stage;
+	VkAccessFlags        Access;
+
+	uint32_t ImageViewIndex;
+	uint32_t Flags;
+};
+```
+
+Two possible miscellaneous flags are `TextureFlagAutoBeforeBarrier` and `TextureFlagAutoAfterBarrier`, indicating that we don't create a before-pass barrier or an after-pass barrier, respectively, for the subresource. Instead, the resource state transition is managed by `VkRenderPass`.
+
+The builder provides the methods to access these values for each particular subresource, as well as the previous and the next pass values, using the [corresponding functions](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#obtaining-subresource-information). We use these methods to initialize `VkSubpassDependency` values when creating render pass objects. 
+
+## Subresource metadata propagation in Vulkan frame graph builder
+As with the D3D12 builder, the horizontal [subresource metadata propagation]([propagation](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#initializing-additional-resource-data) is pass-specific and implemented in per-pass `PropagateSubresourceInfos()` functions. These functions translate the metadata from subresources to other subresources within a pass.
+
+The vertical propagation is implemented in the frame graph builder. For the given resource, it iterates over its subresources, and for each subresource it translates the metadata to the next one, based on the set of rules:
+1. If the next subresource has image `Aspect` flags uninitialized, we translate the flags from the current one;  
+2. If the next subresource has its `Format` uninitialized, we translate the format from the current one;
+3. If two subresources have the same queue family index and the same resource layout, but they have different `Access` flags, we translate the access flags from the current subresource to the next one **and the other way around.**
+
+The last rule ensures that access mask for each subresource covers all possible states between two barriers.
 
 To be continued...
