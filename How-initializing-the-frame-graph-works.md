@@ -35,7 +35,7 @@ The backbuffer resource is special, and we store its name separately:
 ResourceName mBackbufferName;
 ```
 
-We count two passes as *connected* if any input resource of one pass has the same user-defined name as any output resource of the other pass.
+We say that two passes are *connected* if any input resource of one pass has the same user-defined name as any output resource of the other pass.
 
 A description of a frame graph rendering the scene into a G-buffer and copying the result onto another image, would define:  
 — A G-buffer pass and a copy pass;  
@@ -65,31 +65,27 @@ For the given pass type, we can obtain:
 — The per-pass ids of input and output subresources, using `FillPassReadSubresourceIds()` and `FillPassWriteSubresourceIds()` functions;  
 — The string representation of the given integer subresource id, using `GetPassSubresourceStringId()` function.
 
-# ModernFrameGraphBuilder
-The class `ModernFrameGraphBuilder` contains the main bulk of code for initializing the frame graph.
-
-The class is defined in [ModernFrameGraphBuilder.hpp](https://github.com/Sixshaman/SolarTears/blob/master/Sources/SolarTears/Rendering/Common/FrameGraph/ModernFrameGraphBuilder.hpp). It defines the `Build()` function for building the frame graph, helper private functions, and `virtual` functions for API-specific code.
+# Common frame graph builder
+The class `ModernFrameGraphBuilder` is defined in [ModernFrameGraphBuilder.hpp](https://github.com/Sixshaman/SolarTears/blob/master/Sources/SolarTears/Rendering/Common/FrameGraph/ModernFrameGraphBuilder.hpp). It contains the main bulk of code for initializing the frame graph. The class contains the `Build()` function for building the frame graph, helper private functions, and `virtual` functions for API-specific code.
 
 The class stores the reference to the frame graph being initialized:
 ```cpp
 ModernFrameGraph* mGraphToBuild;
 ```
 
-## Pass and resource storage
-Each resource in the frame graph spans several subresources, one per render pass it's operated on. Some parts of the build process traverse all subresources for each pass, and some parts traverse all subresources for each resource. This leads to a special data structure sufficient for the both cases.
+## Data storage
+The core term in the frame graph initialization is a _subresource_. The subresource is a single usage of a resource in a single pass. Because each resource may be accessed by multiple passes, there are multiple subresources per resource. Likewise, because each pass may access multiple resources, there are multiple subresources per pass.
 
-The idea to store all subresources in the frame graph in a single list. Each render pass gets a continuous range in this list. Each element stores a reference to the usage of the same resource in the previous pass, and a similar reference for the next pass.
+In some cases, we need to iterate over all subresources of a resource. In other cases we need to iterate over all subresources of a pass. To efficiently handle both scenarios, we store the subresources in a special data structure.
 
-In other words, all subresources for each pass are stored in a _subarray_ of the entire subresource list. All subresources for each resource are stored in a _linked sublist_ of the entire subresource list. This linked list is circular.
+The idea is to put all subresources in a single list. Each pass gets a _range_ of subresources in this list. Each subresource stores the index of the previous and the next subresource of the same resource. 
 
-![Passes](https://user-images.githubusercontent.com/8112274/144417539-02fbf577-adab-4a36-b6da-377c6e5808c8.png)
+In other words, all subresources of each pass form a _subarray_, and all subresources of each resource form a _linked sublist_. This linked sublist is circular for each resource, meaning its first node and the last node are connected.
 
-The entire subresource list is stored in `mSubresourceMetadataNodesFlat` vector:
-```cpp
-std::vector<SubresourceMetadataNode> mSubresourceMetadataNodesFlat;
-```
+![Passes](https://user-images.githubusercontent.com/8112274/152695915-168d7223-52bf-4c4f-9c20-3f51bb1ef637.png)
 
-Here `SubresourceMetadataNode` describes a single subresource:
+## Subresource storage
+The struct `SubresourceMetadataNode` defines a subresource record. Aside from the previous and next subresource indices, each record stores the resource id and the queue type of its pass:
 ```cpp
 //Describes a particular pass usage of the resource
 struct SubresourceMetadataNode
@@ -102,16 +98,15 @@ struct SubresourceMetadataNode
 };
 ```
 
-The members `PrevPassNodeIndex` and `NextPassNodeIndex` are indices of the subresource in the previous and the next passes, respectively. The member `ResourceMetadataIndex` is the index of the resource in the resource list. `PassClass` is the type of pass for the subresource.
+In debug builds, each subresource also stores the names of its pass and resource.
 
-In debug builds, the pass and resource names are also stored in the subresource to simplify the debugging.
-
-Another array stores the resources themselves:
+All subresource records are stored in a single list:
 ```cpp
-std::vector<ResourceMetadata> mResourceMetadatas;
+std::vector<SubresourceMetadataNode> mSubresourceMetadataNodesFlat;
 ```
 
-Where `ResourceMetadata` describes a resource:
+## Resource storage
+The struct `ResourceMetadata` defines a single resource. It contains the resource name, the enum defining the ownership, and the head index of the subresource linked list:
 ```cpp
 //Describes a single resource
 struct ResourceMetadata
@@ -123,14 +118,15 @@ struct ResourceMetadata
 };
 ```
 
-Each resource stores a name (mostly for debugging purposes), an element of `TextureSourceType` that defines the ownership of the resource, and the index of the head subresource node in `mSubresourceMetadataNodesFlat\`.
-
-The render passes are stored in another array:
+The resource records are stored in a single list:
 ```cpp
-std::vector<PassMetadata> mTotalPassMetadatas;
+std::vector<ResourceMetadata> mResourceMetadatas;
 ```
 
-Where `PassMetadata` describes a render pass:
+The ownership field is used for backbuffer resources, to mark them as owned by the swapchain. It affects who is responsible for creating and deleting the resource, and also the resource management in multi-frame scenarios.
+
+## Render pass storage
+The struct `PassMetadata` defines a render pass record. It contains the pass name, queue type, pass type id, [dependency level](https://github.com/Sixshaman/SolarTears/wiki/How-the-frame-graph-works#dependency-levels), and subresource span:
 ```cpp
 //Describes a single render pass
 struct PassMetadata
@@ -146,10 +142,19 @@ struct PassMetadata
 };
 ```
 
-Each pass stores the pass name, the pass class (Graphics, Compute, Copy), the pass type (G-Buffer, Copy, Blur, etc.). Additionally it stores the [dependency level](https://github.com/Sixshaman/SolarTears/wiki/How-the-frame-graph-works#dependency-levels) of the pass, and the span of subresources in `mSubresourceMetadataNodesFlat` relative to the pass.
+All render pass records are also stored in a single list:
+```cpp
+std::vector<PassMetadata> mTotalPassMetadatas;
+```
 
-## Miscellaneous pass and resource list info
-To iterate over all subresources in the pass, the programmer iterates over the pass subresource span:
+In a lot of cases, we handle present passes differently from other passes. Because of that, we split the pass list into two ranges:
+```cpp
+Span<uint32_t> mRenderPassMetadataSpan;
+Span<uint32_t> mPresentPassMetadataSpan;
+```
+
+## Iterating over subresources
+To iterate over all subresources in a pass, the programmer iterates over the pass subresource span:
 ```cpp
 for(uint32_t index = pass.SubresourceMetadataSpan.Begin; index < pass.SubresourceMetadataSpan.End; index++)
 {
@@ -158,7 +163,7 @@ for(uint32_t index = pass.SubresourceMetadataSpan.Begin; index < pass.Subresourc
 }
 ```
 
-To iterate over all subresources in the resource, the programmer iterates over the linked sublist, starting from the head node:
+To iterate over all subresources in a resource, the programmer iterates over the linked sublist, starting from the head node:
 ```cpp
 uint32_t index = resource.HeadNodeIndex;
 do
@@ -170,33 +175,23 @@ do
 } while(index != resource.HeadNodeIndex);
 ```
 
-The frame graph builder guarantees that:
-— Indices of the passes in `mTotalPassMetadatas` vector will correspond to indices of the passes in the frame graph being built;
-— Indices of the resources in `mResourceMetadatas` vector will correspond to indices of the textures in the frame graph being built.
-
-The frame graph handles present passes differently from regular passes in a lot of cases. Because of that, `ModernFrameGraphBuilder` has separate ranges for regular and for present passes:
-```cpp
-Span<uint32_t> mRenderPassMetadataSpan;
-Span<uint32_t> mPresentPassMetadataSpan;
-```
-
 ## Multi-frame passes and resources
-Some passes, such as TAA, need to switch the input and output resources each frame. To handle this, SolarTears [creates](https://github.com/Sixshaman/SolarTears/wiki/How-the-frame-graph-works#multi-frame-passes) a separate pass object for each unique per-pass resource combination.
+Some passes, such as TAA, switch resource usages on per-frame basis (_ping-ponging_). To handle this, we [create](https://github.com/Sixshaman/SolarTears/wiki/How-the-frame-graph-works#multi-frame-passes) a separate render pass object for each unique combination of its subresources.
 
-Resources used in multi-frame passes also require separate copies for each frame.
+Correspondingly, the builder stores a separate `PassMetadata` record for each unique frame of a single pass, and a separate `ResourceMetadata` record for each frame of a single resource.
 
-Since the passes in the frame graph correspond to `PassMetadata` list in the frame graph builder, each multi-frame pass spans multiple `PassMetadata` copies in the pass list. Similarly, multi-frame resources span multiple `ResourceMetadata` copies in the resource list.
+There are two possible swap behaviors for multi-frame passes, depending on the nature of the pass subresources. 
 
-Not every multi-frame pass switches in the same way across frames. Some passes switch linearly, going through per-frame pass objects in cyclic order:
+If the pass only uses non-backbuffer resources, we choose the pass frame based on the cumulative frame index.
 ![MultiFramePasses](https://user-images.githubusercontent.com/8112274/145206321-01820afc-7e5f-495c-bab3-2966366abd93.png)
 
-Swapchain-dependent passes switch based on the current frame backbuffer index:
+If the pass uses backbuffer images, we choose the pass frame based on the backbuffer index. This index depends on the present mode.
 ![MultiFrameSwapchainPasses](https://user-images.githubusercontent.com/8112274/145210143-e40b3b3f-8a8b-4735-af72-4ff830ef92da.png)
 
-Each resource contains a member of `SourceType` which describes if the passes using it should switch on linear basis or based on the backbuffer index.
+To determine the swap behavior, we check the resources accessed by the pass. Each resource record stores a `SourceType` value which describes if it's a regular resource or a backbuffer.
 
 ## Connecting multi-frame passes
-Suppose a multi-frame pass A switches between 3 output resources, and is connected to a pass B with 1 input resource:  
+Suppose A is a multi-frame pass with 1 output resource and 3 frames. The pass B is a single-frame pass with 1 input resource. The passes are connected via the resource R.
 ![PassesN1](https://user-images.githubusercontent.com/8112274/147740870-00f746b3-4371-425f-942c-0197c82d9cae.png)
 
 To separate the resources handled by pass B, we duplicate pass B three times:
