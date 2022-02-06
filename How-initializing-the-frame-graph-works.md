@@ -42,33 +42,28 @@ A description of a frame graph rendering the scene into a G-buffer and copying t
 — The same resource name for `GBufferPass::ColorBufferImage` and `CopyImagePass::SrcImage`;  
 — A different resource name for `CopyImagePass::DstImage`.  
 
-## Pass parameters
-Each render pass class defines a set of standard parameters. These parameters are defined as `static` member variables and functions in each pass. The parameters are:  
-— `PassType` defines the type of the pass (G-Buffer, Copy, Blur, Depth Prepass, etc.). This parameter is unique for each pass class;  
-— `PassClass` defines the minimal queue type for the pass (Graphics/Compute/Copy);  
-— `PassSubresourceId` defines all subresource ids in the pass;  
-— `ReadSubresourceIds` lists the ids of all subresources used as inputs;  
-— `WriteSubresourceIds` lists the ids of all subresources used as outputs.  
+# Pass parameters
+Each render pass declares a set of `static` constants:  
+— `PassType` is the type of the pass (G-Buffer, Copy, Blur, Depth Prepass, etc.). This parameter is unique for each pass;  
+— `PassClass` is the minimal queue type for the pass (Graphics/Compute/Copy);  
+— `PassSubresourceId` is a enum assigning a unique per-pass id to each subresource in the pass;  
+— `ReadSubresourceIds` is the list of all input subresource ids in the pass;  
+— `WriteSubresourceIds` is the list of all output subresource ids in the pass.
 
-Each pass also defines a function that returns a string for each per-pass subresource id:
+All subresource ids in all passes have a unique string representation. Each pass has a function returning the string representation of the given subresource id:
 ```cpp
+//Defined in each pass
 static inline constexpr std::string_view GetSubresourceStringId(PassSubresourceId subresourceId);
 ```
 
-All of this is used to order the passes in the frame graph using template magic, without having to construct any pass objects. This template magic is defined in [RenderPassDispatchFuncs.hpp](https://github.com/Sixshaman/SolarTears/blob/master/Sources/SolarTears/Rendering/Common/FrameGraph/RenderPassDispatchFuncs.hpp).
+Using C++ template magic, we can use the pass type to obtain other information about the pass. This template magic is defined in [RenderPassDispatchFuncs.hpp](https://github.com/Sixshaman/SolarTears/blob/master/Sources/SolarTears/Rendering/Common/FrameGraph/RenderPassDispatchFuncs.hpp). For each of these parameters, there's a corresponding template function and a non-template function. The non-template function chooses the correct template one with a switch statement on the pass type.
 
-The functions defined in `RenderPassDispatchFuncs` acquire the pass metadata from the the pass with a given `PassType`. These functions are:  
-— `GetPassClass()` returns the `PassClass` for the pass;  
-— `GetPassSubresourceCount` returns the number of subresources in the pass;  
-— `GetPassSubresourceStringId` returns the string id of the per-pass subresource with a given index;  
-— `GetPassReadSubresourceCount` returns the number of inputs in the pass;  
-— `GetPassWriteSubresourceCount` returns the number of outputs in the pass;  
-— `FillPassReadSubresourceIds` puts the ids of input subresources into a given array;  
-— `FillPassWriteSubresourceIds` puts the ids of output subresources into a given array.
-
-Each of these functions calls a corresponding predefined template function. To choose a template function to call, it uses `CHOOSE_PASS_FUNCTION_WITH_TYPE` macro. This macro chooses an implementation for the provided `PassType` using a `switch` statement.
-
-Functions `GetPassReadSubresourceCount()` and `GetPassWriteSubresourceCount()` use templates defined in [RenderPassTraits.h](https://github.com/Sixshaman/SolarTears/blob/master/Sources/SolarTears/Rendering/Common/FrameGraph/RenderPassTraits.h). These templates check if a pass defines `ReadSubresourceIds` and `WriteSubresourceIds` arrays. Thanks to this, defining them is not necessary if the pass has no inputs or no outputs.
+For the given pass type, we can obtain:  
+— The pass class, using `GetPassClass()` function;  
+— The total number of subresources in the pass, using `GetPassSubresourceCount()` function;  
+— The number of input and  output subresources, using `GetPassReadSubresourceCount()` and `GetPassWriteSubresourceCount()` functions;  
+— The per-pass ids of input and output subresources, using `FillPassReadSubresourceIds()` and `FillPassWriteSubresourceIds()` functions;  
+— The string representation of the given integer subresource id, using `GetPassSubresourceStringId()` function.
 
 # ModernFrameGraphBuilder
 The class `ModernFrameGraphBuilder` contains the main bulk of code for initializing the frame graph.
