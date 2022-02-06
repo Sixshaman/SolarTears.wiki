@@ -5,27 +5,15 @@ The builders encapsulate all call-once initialization code. To allow the builder
 
 To initialize a frame graph, the builder needs a declarative _description_. The description stores the list of passes and resources that the frame graph should use. It doesn't contain any logic code.
 
-# FrameGraphDescription
+# Frame graph description
 The frame graph description is defined in [FrameGraphDescription.hpp](https://github.com/Sixshaman/SolarTears/blob/master/Sources/SolarTears/Rendering/Common/FrameGraph/FrameGraphDescription.hpp).
 
-The description defines the list of render passes making up the frame graph. Each pass is defined by its type (G-Buffer pass/Blur pass/Copy pass/etc.). The passes are stored in a hash table, with a name assigned to each pass:
+The description stores the list of render passes making up the frame graph. Each pass has a user-defined name. We store the passes in a hash table that assigns the pass type (G-Buffer/Blur/Copy/etc.) to each pass name:
 ```cpp
 std::unordered_map<RenderPassName, RenderPassType> mRenderPassTypes;
 ```
 
-Each pass defines a set of resources with a unique string id for each resource. The frame graph description defines a name for each of the resources. **Two resources with a same name defined in different passes count as separate uses of a single resource**. This is how the connections between passes are specified.
-
-An example of the description of a frame graph that renders the scene into a G-buffer and copies the result onto another image, would define:
-— A G-buffer pass and a copy pass;
-— The same resource name for `GBufferPass::ColorBufferImage` and `CopyImagePass::SrcImage`;
-— A different resource name for `CopyImagePass::DstImage`.
-
-All resource names registered in the frame graph description are defined in `mSubresourceNames` member variable:
-```cpp
-std::vector<SubresourceNamingInfo> mSubresourceNames;
-```
-
-Where `SubresourceNamingInfo` is the name of the pass with the resource, the string id of the resource defined in the pass, and the name of the resource:
+The description also stores the resources used by the passes. All passes [define](https://github.com/Sixshaman/SolarTears/wiki/How-the-frame-graph-works#render-passes) a unique string id for each resource they use. For each resource usage in each pass, we store a triplet: (pass name, per-pass resource id, user-defined resource name):
 ```cpp
 struct SubresourceNamingInfo
 {
@@ -35,14 +23,24 @@ struct SubresourceNamingInfo
 };
 ```
 
-To avoid the confusion, from now on the term *resource* will mean a named resource used by multiple passes. The term *subresource* will be used for per-pass usage of a resource without the context of the frame graph as a whole.
+From now on the term _subresource_ will refer to a single per-pass usage of a resource. 
 
-The resource name for the image used as a swap chain backbuffer is stored separately:
+We store all these triplets in a single list:
+```cpp
+std::vector<SubresourceNamingInfo> mSubresourceNames;
+```
+
+The backbuffer resource is special, and we store its name separately:
 ```
 ResourceName mBackbufferName;
 ```
 
-To make a pass write data directly into backbuffer, add an entry to `mSubresourceNames` with `.PassSubresourceName = mBackbufferName` and `.PassName` and `.PassSubresourceId` referring to the corresponding output subresource of the corresponding pass.
+We count two passes as *connected* if any input resource of one pass has the same user-defined name as any output resource of the other pass.
+
+A description of a frame graph rendering the scene into a G-buffer and copying the result onto another image, would define:  
+— A G-buffer pass and a copy pass;  
+— The same resource name for `GBufferPass::ColorBufferImage` and `CopyImagePass::SrcImage`;  
+— A different resource name for `CopyImagePass::DstImage`.  
 
 ## Pass parameters
 Each render pass class defines a set of standard parameters. These parameters are defined as `static` member variables and functions in each pass. The parameters are:  
