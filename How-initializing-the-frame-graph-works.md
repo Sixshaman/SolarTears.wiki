@@ -1,11 +1,9 @@
 # Frame graph builders and frame graph descriptions
-Similar to [the scene](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-scene-works), the frame graph initialization process uses the *description* and the *builder* patterns. The reasons are similar — long initialization code suggests extracting it to the builder class, and for declarative rendering purposes the frame graph is described with separate logic-free class.
+The process of frame graph initialization is based on the *builder* pattern (the same as the [scene initialization](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-scene-works)). For each frame graph class, there's a corresponding builder class. I.e. there's `ModernFrameGraphBuilder` for `ModernFrameGraph`, `D3D12::FrameGraphBuilder` for `D3D12::FrameGraph`, and `Vulkan::FrameGraphBuilder` for `Vulkan::FrameGraph`. 
 
-There are currently three frame graph builder classes: `D3D12::FrameGraphBuilder` and `Vulkan::FrameGraphBuilder` for the API-specific code, and `ModernFrameGraphBuilder` for the common code. Each frame graph class declares the corresponding builder as a `friend`.
+The builders encapsulate all call-once initialization code. To allow the builders to modify their internal states, the frame graph classes declare the builders as `friend`s.
 
-The description class for frame graphs is called `FrameGraphDescription`.
-
-To initialize the frame graph, the programmer creates a description object, fills it with passes and declares the connections between passes. Then the programmer creates a frame graph builder and calls its `Build` method, passing the description as a parameter.
+To initialize a frame graph, the builder needs a declarative _description_. The description stores the list of passes and resources that the frame graph should use. It doesn't contain any logic code.
 
 # FrameGraphDescription
 The frame graph description is defined in [FrameGraphDescription.hpp](https://github.com/Sixshaman/SolarTears/blob/master/Sources/SolarTears/Rendering/Common/FrameGraph/FrameGraphDescription.hpp).
