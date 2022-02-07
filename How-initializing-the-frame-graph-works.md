@@ -176,9 +176,9 @@ do
 ```
 
 ## Multi-frame passes and resources
-Some passes, such as TAA, switch resource usages on per-frame basis (_ping-ponging_). To handle this, we [create](https://github.com/Sixshaman/SolarTears/wiki/How-the-frame-graph-works#multi-frame-passes) a separate render pass object for each unique combination of its subresources.
+When a pass swaps its subresources from frame to frame (_ping-ponging_), we [need to create](https://github.com/Sixshaman/SolarTears/wiki/How-the-frame-graph-works#multi-frame-passes) a separate pass object for each unique per-frame combination of the pass subresources. 
 
-Correspondingly, the builder stores a separate `PassMetadata` record for each unique frame of a single pass, and a separate `ResourceMetadata` record for each frame of a single resource.
+Moreover, we also need to duplicate the resources accessed by the pass. To handle this, the builder stores a separate `PassMetadata` record for each unique frame of a single pass, and a separate `ResourceMetadata` record for each frame of a single resource.
 
 There are two possible swap behaviors for multi-frame passes, depending on the nature of the pass subresources. 
 
@@ -191,33 +191,32 @@ If the pass uses backbuffer images, we choose the pass frame based on the backbu
 To determine the swap behavior, we check the resources accessed by the pass. Each resource record stores a `SourceType` value which describes if it's a regular resource or a backbuffer.
 
 ## Connecting multi-frame passes
-Suppose A is a multi-frame pass with 1 output resource and 3 frames. The pass B is a single-frame pass with 1 input resource. The passes are connected via the resource R.
+Suppose A is a multi-frame pass with 3 frames and 1 output subresource. B is a single-frame pass with 1 input resource. Pass A writes to the resource R and pass B reads from the resource R.
+
 ![PassesN1](https://user-images.githubusercontent.com/8112274/147740870-00f746b3-4371-425f-942c-0197c82d9cae.png)
 
-To separate the resources handled by pass B, we duplicate pass B three times:
+To separate the resources handled by pass B, we duplicate pass B three times.
 ![PassesN11N](https://user-images.githubusercontent.com/8112274/147741597-ae879011-32c6-48b7-8786-dca3b2690451.png)
 
-A similar logic would apply in the opposite case, where the pass A has 1 output resource and the pass B has 3 input resources. In other words, we solve *1 -> N* and *N -> 1* connections by duplicating the passes.  
+A similar logic would apply in the opposite case, where pass A has 1 frame and pass B has 3 frames. We solve _1 -> N_ and _N -> 1_ pass connections by duplicating the passes.  
 
-Consider another case, where a multi-frame pass A switches between 3 output resources, and a pass B switches between 2 input resources. How to connect these passes?  
-
-The answer is we can't. Unfortunately, I wasn't able to think of a way to solve *M -> N* connections. The class `ModernFrameGraphBuilder` explicitly forbids it, throwing an error after detecting a connection between multi-frame passes with different number of frames.
+Now, suppose pass A has 3 frames, and pass B has 2 frames. Unfortunately, we cannot connect them via a single resource. I wasn't able to think of a way to solve *M -> N* connections. The class `ModernFrameGraphBuilder` explicitly forbids it, throwing an error if it detects a connection between multi-frame passes with different number of frames.
 
 ## Helper subresources for multi-frame passes
-Suppose a single-frame resource is used in a multi-frame pass. For example, single-frame pass A writes to a resource G, and then multi-frame pass B reads from this resource:
+Suppose a single-frame resource is used in a multi-frame pass. For example, single-frame pass A writes to resource G, and then multi-frame pass B reads from this resource.
 ![PassesHelperResources](https://user-images.githubusercontent.com/8112274/147813625-726697a9-a0dd-4d24-a1cb-6835c4429ecb.png)
 
-The linked list of the resource G's subresources looks like this:  
-*Usage of G in A* -> *Usage of G in B#1* -> *Usage of G in A* -> *Usage of G in B#2* -> ...
+The linked list of the resource G's subresources interleaves between the single-frame usage in A and per-frame usages in B:  
+... <-> *G as A's output* <-> *G as B#1's input* <-> *G as A's output* <-> *G as B#2's input* <-> ...
 
-We have a conflict. The span of the pass A's subresources has a single copy of the subresource G, but subresources connecting to B#1 and B#2 can't be the same object, because their `PrevPassNodeIndex` and `NextPassNodeIndex` are different.
+Now there's a problem. The first A's output in this linked list is connected to B#1's input. The second output is connected to B#2's input. Because we store the indices of the previous/next nodes in the subresource record, we have two different records for the A's output. But pass A only has one subresource, so what do we do?
 
-To solve this problem, we introduce *helper subresources*. Their only purpose is to create unique nodes for the subresources used in multi-frame passes. Helper subresource nodes are never stored in pass subresource spans.
+To solve this problem, we introduce *helper subresources*. Their only purpose is to have unique nodes for the single-frame subresources used in multi-frame passes. To avoid the confusion, we'll call non-helper subresources *primary subresources*.
 
-With helper subresources, the linked list of the resource G changes:  
-*Usage of G in pass A* -> *Usage of G in pass B#1* -> ***Helper** usage of G in pass A* -> *Usage of G in pass B#2* -> ...
+With helper subresources, we only use the primary subresource of A's output for the first frame, and helper subresources for other frames:  
+... <-> _G as A's output_ <-> _G as B#1's input_ <-> _G as helper#1 A's output_ <-> _G as B#2's input_ <-> ...
 
-`ModernFrameGraphBuilder` stores all helper subresources in a separate range from regular subresources:
+For each primary subresource, we store a range of its helper subresources. Each primary subresource has only one such range. We also store the range of all primary subresources in the subresource record list to separate them from helper subresources:
 ```cpp
 //The sole purpose of helper subresource spans for each subresources is to connect PrevPassNodeIndex and NextPassNodeIndex in multi-frame scenarios
 Span<uint32_t>              mPrimarySubresourceNodeSpan;
