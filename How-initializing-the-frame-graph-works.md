@@ -191,7 +191,7 @@ If the pass uses backbuffer images, we choose the pass frame based on the backbu
 To determine the swap behavior, we check the resources accessed by the pass. Each resource record stores a `SourceType` value which describes if it's a regular resource or a backbuffer.
 
 ## Connecting multi-frame passes
-Suppose A is a multi-frame pass with 3 frames and 1 output subresource. B is a single-frame pass with 1 input resource. Pass A writes to the resource R and pass B reads from the resource R.
+Suppose A is a multi-frame pass with 3 frames and 1 output subresource. B is a single-frame pass with 1 input resource. Pass A writes to resource R and pass B reads from resource R.
 
 ![PassesN1](https://user-images.githubusercontent.com/8112274/147740870-00f746b3-4371-425f-942c-0197c82d9cae.png)
 
@@ -224,8 +224,8 @@ std::vector<Span<uint32_t>> mHelperNodeSpansPerPassSubresource;
 ```
 
 # Building the frame graph
-The build process consists of ten major steps:
-1. Registering the passes and resources provided in the frame graph description;
+The function `ModernFrameGraphBuilder::Build()` takes the frame graph description and initializes the frame graph. The process consists of nine major steps:
+1. Registering passes and resources provided with the description;
 2. Sorting the passes in the order of traversion;
 3. Initializing the additional pass data;
 4. Validating the subresource linked lists;
@@ -233,75 +233,78 @@ The build process consists of ten major steps:
 6. Initializing the additional resource data;
 7. Creating the resource objects;
 8. Creating the render pass objects;
-9. Creating the inbetween-pass barriers;
-10. Initializing the additional data for traversing.
+9. Creating the inbetween-pass barriers.
 
-## Registering the passes and resources
-The function RegisterPasses() takes the data passed in the frame graph description and uses it to initialize the lists of frame graph passes, resources, and subresources. The logic is split into two functions, `InitPassList()` for registering passes and `InitSubresourceList()` for registering resources.
+## Registering passes and resources
+The function `ModernFrameGraphBuilder::RegisterPasses()` initializes the lists of passes, resources, and subresources, using the data provided with  the frame graph description. The logic is split into two functions, `InitPassList()` for passes and `InitSubresourceList()` for resources.
 
-**Registering passes**  
-The function `InitPassList()` creates an entry in `mTotalPassMetadatas` for each render pass in the description. It also creates the entry for the present pass. For each created entry, it allocates an empty subresource span in `mSubresourceMetadataNodesFlat`.  
+### Registering passes
+For each render pass in the description, the function `InitPassList()` creates an entry in the pass record list. It also creates the entry for the present pass. For each created entry, it allocates an empty span in the subresource list.  
 
-**Registering resources**  
-The function `InitSubresourceList()` creates a new resource for each _unique_ resource name in the description. For all subresources using this resource name the function assigns the id of the resource. It also creates the resource for the backbuffer.  
+### Registering resources
+For each _unique_ resource name in the description, the function `InitSubresourceList()` creates an entry in the resource record list. It also creates the entry for the backbuffer resource. 
 
-After finishing this step, the builder has the list of passes, resources and subresources. Each pass refers to a subresource span, and each subresource refers to a single resource entry.
+For each (subresource id, pass name, resource name) triplet in the description, the function finds the subresource record and the newly created resource record. It assigns the resource id to the subresource.
+
+After finishing this step, the builder has the lists of pass, resource and subresource records. Each pass has its own subresource span, and each subresource knows its resource.
 
 ## Sorting the passes
-In this section, we'll call pass B *adjacent* to pass A, if pass A writes to pass B.
+In this section, we'll say that pass B is *adjacent* to pass A if A writes to the resources read by B.
 
-The frame graph traverses the passes in topological order: if pass B is adjacent to pass A, then pass A is traversed before pass B. It imposes an order for the render passes, and we perform the *topological sort* to create this order. The algorithm described here is the same one as in the amazing [article](https://levelup.gitconnected.com/organizing-gpu-work-with-directed-acyclic-graphs-f3fd5f2c2af3) by Pavlo Muratov.
+The frame graph traverses the passes in topological order, which means it traverses pass A before pass B if B is adjacent to A. To create this order, we need to *topologically sort* the passes. The algorithm described here is the same one as in the amazing [article](https://levelup.gitconnected.com/organizing-gpu-work-with-directed-acyclic-graphs-f3fd5f2c2af3) by Pavlo Muratov.
 
-First, we build the data structure called *adjacency list*. For each pass, it stores the indices of all adjacent passes. We also maintain two flags for each pass: "already visited" and "currently processed". We use the first one to only process each pass once, and the second one to detect circular dependencies.
+First, we build the *adjacency list*. For each given pass, the adjacency list stores the indices of all passes adjacent to it. We then use the adjacency list to visit all passes in *depth-first order.*
+
+For each pass, we maintain two flags: "already visited" and "currently processed". We use the first one to only visit each pass once, and the second one to detect circular dependencies.
 
 After creating these data structures, we iterate through passes and for each pass we perform the steps:
 1. If the pass is marked as both "already visited" and "currently processed", we have found a circular dependency. Signal a critical error.
-2. If the pass is only marked as "already visited", do nothing more.
+2. If the pass is only marked as "already visited", don't process it.
 3. Mark the pass as "already visited" + "currently processed".
-4. Iterate through adjacent passes and recursively perform these steps.
+4. Take the adjacent passes from the adjacency list, and recursively perform the same steps for each of the adjacent passes.
 5. Unmark the pass as "currently processed".
 6. Add the pass to the list of sorted passes.
 
-This approach puts the passes into depth-first order. The bottom-level passes make it first to the sorted list, and the top-level passes make it last. After iterating through passes, we reverse the list, so top-level passes become the first and bottom-level passes become the last.
+The bottom-level passes make it first to the sorted list, and the top-level passes make it last. After iterating through passes, we reverse the list, so top-level passes become the first and bottom-level passes become the last.
 
 Sorting the passes topologically lets us assign a [dependency level](https://github.com/Sixshaman/SolarTears/wiki/How-the-frame-graph-works#dependency-levels) to each pass. These dependency levels further simplify the frame graph traversal and open the door for multi-threading.
 
-The function `SortPasses()` implements the topological sort and assigns a dependency level to each pass.
+The function `ModernFrameGraphBuilder::SortPasses()` implements the topological sort and assigns a dependency level to each pass. It has five steps.
 
-**Building the lists of read and written subresources**  
-To create the adjacency list, we need to know which passes are adjacent to each other. To do this, for each pass we build the set of input subresources and the set of output subresources, and then we check if these sets intersect for each pair of passes.
+### Collecting the input and output subresources
+To create the adjacency list, we need to be able to determine if two passes are adjacent. To do this, we first build the set of input subresources and the set of output subresources for each pass. Then for each pair of passes, we check if these sets intersect.
 
-The function `BuildReadWriteSubresourceSpans()` creates these sets in the form of sorted lists of resource indices. It iterates over all passes and for each pass, it calls `FillPassReadSubresourceIds()` and `FillPassWriteSubresourceIds()` to obtain the subresource node indices of the input and output subresources of the pass. For each subresource node obtained, it gets the resource id of the subresource and stores it in the respective span.
+We implement these sets with sorted lists of resource ids. The function `BuildReadWriteSubresourceSpans()` creates these sorted lists for each pass. 
 
-After iterating over all passes, the function sorts all generated spans of input and output resource ids for passes.
+The function iterates over all passes and asks each pass for per-pass ids of its input and output subresources, using `FillPassReadSubresourceIds()` and `FillPassWriteSubresourceIds()`. The function then checks the subresource record for each of the returned subresources, and reads the resource id. It stores the resource id in the corresponding per-pass list.
 
-**Building the adjacency list**  
-Once we have the sorted spans of input and output resources for each pass, we can quickly check if two passes are adjacent. To do this, we simultaneously iterate over an input span of one pass and an output span of the other pass. If they have at least one common element, the pass with the input span is adjacent to the pass with the output span. This check is implemented in `ModernFrameGraphBuilder::SpansIntersect()` function.
+After iterating over all passes, the function sorts all created lists of resource ids.
 
-To build the adjacency list, we iterate over all passes, and for each pass we iterate all other passes. For each pair of passes, we check if the input and output resource spans intersect, and if they do, we add the pair of passes to the adjacency list. This is done in `ModernFrameGraphBuilder::BuildAdjacencyList()` method.
+### Building the adjacency list
+Once we have the sets of input and output resources for each pass, we can quickly check if two passes are adjacent. To do this, we simultaneously iterate over input resources of one pass and output resources of the other pass. If they have at least one common element, the first pass is adjacent to the other pass. We implement this check in `SpansIntersect()` function.
 
-**Topological sort**  
-The next step is the topological sort itself, which is done in the `ModernFrameGraphBuilder::SortRenderPassesByTopology()` function.
+To build the adjacency list, we iterate over all possible pairs of passes. For each pair, we check if the input and output resource sets intersect, and if they do, we add the pair of passes to the adjacency list. The function `BuildAdjacencyList()` implements this method.
 
-First, we allocate the array for "already visited" and "currently processed" flags and recursively traverse the passes array, using `ModernFrameGraphBuilder::TopologicalSortNode()` method. This method uses this array and the adjacency list as the additional info, and calculates the new sorted index for the pass. This index is placed into `inoutPassIndexRemap` array.
+### Topological sort
+The next step is the topological sort itself, implemented in the `SortRenderPassesByTopology()` function.
 
-Next, we remap the sorted index array from "Old pass index -> Sorted pass index" to "Sorted pass index -> Old pass index". We'll need this information to calculate the dependency levels.
+First, we allocate the array for "already visited" and "currently processed" flags. We then iterate over all pass records, and for each pass we call `TopologicalSortNode()` function. This function calculates the new sorted index for the pass, using the adjacency list and the flags array. We place this new index into the array of sorted pass indices.
 
-Finally, we put `mTotalPassMetadatas` into the new sorted order.
+Next, we map sorted pass indices to current pass indices, storing this map in another array. We'll need this information to calculate the dependency levels.
 
-**Assigning dependency levels**  
-When render passes are sorted in topological order, we can calculate the dependency level for each pass. This is done in `ModernFrameGraphBuilder::AssignDependencyLevels()` function.
+Finally, we reorder the pass record list according to the new sorted indices.
 
-The algorithm goes as follows:  
-1. Assign the dependency level 0 for each pass;
-2. For each pass with dependency level D, recursively iterate over all adjacent passes. For each adjacent pass with dependency level A, assign the new dependency level A' = max(A, D + 1).
+### Assigning dependency levels
+Now, when the list of render passes is in topological order, we can calculate the dependency level for each pass. We do it in `AssignDependencyLevels()` function.
 
-The adjacency list that we have stores the old pass indices, before the topological sort. This is why we need the "Sorted pass index -> Old pass index" mapping information. The function `AssignDependencyLevels()` uses this information along with the old adjacency list.
+The algorithm assigns dependency level 0 to each pass. Then for each pass with dependency level D, it iterates over all passes adjacent to it. To each adjacent pass with dependency level A, it assigns new dependency level max(A, D + 1).
 
-**Sorting render passes by the dependency level**  
-The final step in pass sorting is the sort by dependency level. We need this to create separate blocks of render pass objects for each dependency level, which enables us independent multithreaded processing.
+The adjacency list that we have stores the old pass indices, before the topological sort. To obtain the correct pass index on each iteration, we use the map from sorted pass indices to old pass indices that we created earlier.
 
-This step is done in `ModernFrameGraphBuilder::SortRenderPassesByDependency()` function. It's as simple as calling `std::stable_sort()` with the dependency level as the key.
+### Sorting render passes by the dependency level
+The final step in pass sorting is sorting by dependency level. We need this to divide the list of render passes onto separate blocks with one block per dependency level. During frame graph traversal, we'll process each block in a separate thread.
+
+We implement this step in the `SortRenderPassesByDependency()` function. This step is just a call to `std::stable_sort()` with the dependency level as the sort key.
 
 After finishing this step, the builder knows the final order of render pass objects.
 
