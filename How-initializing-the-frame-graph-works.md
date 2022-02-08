@@ -313,12 +313,12 @@ The function `InitAugmentedPassData()` initializes various information both for 
 — Marking the passes to use dedicated compute and copy queues;  
 — Creating the blocks of render pass objects with the same dependency level.
 
-**Marking the passes to use dedicated queues**  
+### Marking the passes to use dedicated queues
 Remember that render pass objects store the queue type in `PassMetadata::Class` member. The function `AdjustPassClasses()` finds the optimal queue type for each pass and assigns it to each pass object.
 
 Currently SolarTears doesn't support async compute and async copy, so `AdjustPassClasses()` simply assigns `RenderPassClass::Graphics` to each pass object.
 
-**Creating the spans of pass objects with the same dependency level**  
+### Creating the spans of pass objects with the same dependency level
 Frame graph [stores](https://github.com/Sixshaman/SolarTears/wiki/How-the-frame-graph-works#dependency-level-storage) separate spans for the passes with different dependency levels. The function `ModernFrameGraphBuilder::BuildPassSpans()` creates these spans in the frame graph.
 
 Since we've previously sorted the passes by the dependency level, the task is trivial. We iterate over all passes and for ith pass we compare the dependency level to the level of (i-1)th pass. If they differ, we add the new span to the list.
@@ -349,20 +349,20 @@ The last step is what makes the function complicated. We've already initialized 
 
 The terms used here: **non-amplified** pass/resource/subresource refers to the object _before_ this step, **amplified** (range of) passes/resources/subresources refers to all per-frame copies of a single object, and **per-frame** pass/resource/subresource refers to a single copy of the object.
 
-**Preparing the resource remap information**  
+### Preparing the resource remap information
 The function starts with preparing the _resource remap_ list. For each non-amplified resource, this list stores the span of amplified resource copies.
 
 To do it, we check all resources referred by each pass, and for each resource we record the total frame count. Since we [can't connect](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#connecting-multi-frame-passes) an M-frame pass to an N-frame pass, we check that no resource has different non-1 frame count in multiple passes. The frame counts are recorded into span sizes in the resource remap list.
 
-**Amplifying the resources**  
+### Amplifying the resources
 Next, we amplify the resources. We iterate over all resources and create [Frame Count] copies of each one. The base index of each amplified resource span gets recorded into the resource remap list.
 
-**Amplifying the render pass objects**  
+### Amplifying the render pass objects
 Next, we amplify the render passes. This step is trickier. Since passes can contain several multi-frame resources, we need to take each resource into account to find the total number of per-frame pass copies needed. Also, because frame graph [distinguishes](https://github.com/Sixshaman/SolarTears/wiki/How-the-frame-graph-works#multi-frame-pass-storage) between swapping the passes linearly or by the backbuffer index, we need to find the pass' swap type. Both tasks are handled by `ModernFrameGraphBuilder::FindFrameCountAndSwapType()` function.
 
 This function iterates over all resources referenced by the pass and calculates the total frame count as the least common multiplier of resources' frame counts. It also checks `TextureSourceType` member to see if the resource is a backbuffer, and if so, it sets the pass swap type to swap per backbuffer index. These values are used to initialize the entries of `mFrameSpansPerRenderPass` of the frame graph.
 
-**Amplifying subresource nodes**  
+### Amplifying subresource nodes
 The final and most complex part is amplifying the subresources. First, we allocate the memory for all new nodes, and for each non-amplified subresource record the index of the pass that owned it. We'll use this information to find the correct per-frame indices of the previous and next passes of the subresource.
 
 After the preparation, we initialize three members of each subresource node: `PrevPassNodeIndex`, `NextPassNodeIndex` and `ResourceMetadataIndex`. To do it, we iterate over all amplified pass spans. For each per-frame pass object in each span we iterate over all allocated subresource nodes. 
