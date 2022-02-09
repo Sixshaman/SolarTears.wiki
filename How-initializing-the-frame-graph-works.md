@@ -406,17 +406,17 @@ The function `InitAugmentedResourceData()` initializes the various resource- and
 — Head subresource nodes for each resource;  
 — API-specific data for each subresource.
 
-**Initializing resource head nodes**
+### Initializing resource head nodes
 To traverse all subresources of a given resource, we need to know at least one node of the subresourse linked list. We store this index in `HeadNodeIndex` member of each resource.
 
 For convenience, `HeadNodeIndex` always refers to the earliest used subresouce. Using the fact that passes and their subresource spans are sorted in the order of traversal, we find the earliest subresource node by iterating over all subresources in `mSubresourceMetadataNodesFlat`, and checking if their resource's `HeadNodeIndex` is initialized. If it's not, it's the first time we encountered the usage of the resource; we initialize `HeadNodeIndex` with the current index.
 
-**Initializing API-specific subresource data**  
+### Initializing API-specific subresource data
 The function `InitMetadataPayloads()` initializes API-specific subresource information. The function has different implementations in D3D12 and Vulkan. In both cases, it iterates over all pass objects and creates an additional API-specific record for each resource in the pass. The record contains info such as subresource format, pipeline usage flags, miscellaneous flags.
 
 The record is initialized with pass-specific [template functions](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#pass-parameters) defined in each API. 
 
-**Propagating API-specific subresource data**  
+### Propagating API-specific subresource data
 Some passes in the previous step don't have enough information to completely initialize API-specific subresource records. For example, the copy pass doesn't know anything about the formats of the input and output resources, besides the fact the formats should be equal. Fortunately, we can *propagate* this data from other subresources.
 
 Two types of propagation are possible: _vertical propagation_ (between two subresources in a single resource) and _horizontal propagation_ (between two subresources in a single pass). The function `PropagateSubresourcePayloadData()` propagates the data in both ways, continuing until no data is propagated on the iteration.
