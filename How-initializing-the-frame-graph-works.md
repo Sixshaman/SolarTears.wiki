@@ -309,75 +309,73 @@ We implement this step in the `SortRenderPassesByDependency()` function. This st
 After finishing this step, the builder knows the final order of render pass objects.
 
 ## Initializing augmented data 
-The function `InitAugmentedPassData()` initializes various information both for the further frame graph building and final frame graph traversal:  
-— Marking the passes to use dedicated compute and copy queues;  
-— Creating the blocks of render pass objects with the same dependency level.
+The function `ModernFrameGraphBuilder::InitAugmentedPassData()` initializes various information both for further frame graph building and final frame graph traversal. It marks the passes to use dedicated compute and copy queues, and creates the blocks of render pass objects with the same dependency level.
 
 ### Marking the passes to use dedicated queues
-Remember that render pass objects store the queue type in `PassMetadata::Class` member. The function `AdjustPassClasses()` finds the optimal queue type for each pass and assigns it to each pass object.
+Render pass records store the queue type in the `PassMetadata::Class` member. The function `AdjustPassClasses()` finds the optimal queue type for each pass and assigns it to each pass object.
 
 Currently SolarTears doesn't support async compute and async copy, so `AdjustPassClasses()` simply assigns `RenderPassClass::Graphics` to each pass object.
 
 ### Creating the spans of pass objects with the same dependency level
-Frame graph [stores](https://github.com/Sixshaman/SolarTears/wiki/How-the-frame-graph-works#dependency-level-storage) separate spans for the passes with different dependency levels. The function `ModernFrameGraphBuilder::BuildPassSpans()` creates these spans in the frame graph.
+Frame graph [stores](https://github.com/Sixshaman/SolarTears/wiki/How-the-frame-graph-works#dependency-level-storage) a separate span for each dependency level in the frame graph. The function `BuildPassSpans()` creates these spans.
 
-Since we've previously sorted the passes by the dependency level, the task is trivial. We iterate over all passes and for ith pass we compare the dependency level to the level of (i-1)th pass. If they differ, we add the new span to the list.
+Since we've sorted the passes by the dependency level, this task is trivial. We iterate over all passes and compare the dependency level of each pass to the dependency level of the next pass. If they differ, we add the new span to the list.
 
 After this step, we have most of the data for render pass objects initialized.
 
 ## Initializing the linked lists of subresources
-Most passes need to know the states of their subresources in the previous and the next passes. To make it possible, each subresource node stores the indices of the nodes for the previous and the next pass. These indices are `SubresourceMetadataNode::PrevPassNodeIndex` and `SubresourceMetadataNode::NextPassNodeIndex`, respectively.
+Each subresource record corresponds to a single resource usage in a single pass. All subresource records store the indices of two other records: one for the previous usage of its resource, and one for the next usage. The function `ValidateSubresourceLinkedLists()` initializes the previous and the next subresource indices of all subresources.
 
-At this point of the build process, these indices are not yet initialized. The function `ValidateSubresourceLinkedLists()` initializes them.
+Because we have sorted the passes in topological order, having pass A ordered before pass B means we traverse A before B. In turn, it means that for any resource accessed by both A and B, its usage in A should be ordered before its usage in B in its linked list of subresources.
 
-Because we have sorted the passes in topological order, having pass A ordered before pass B means frame graph executes pass A before pass B. In turn, it means subresource nodes referred by these passes should have the same order.
+We iterate over all pass records and check all resources accessed by each pass. For each resource, we keep track of its last usage. We check and update this "last usage" record on every iteration, rewriting the previous and next indices.
 
-To initialize the links between subresource nodes, we iterate over all subresource nodes for each render pass in topological order. To keep track of the subresource node links, we create an array to store the last found subresource node for each resource. For each subresource in the loop iteration we check this last node found. This is the subresource node for the previous pass, which we use to initialize `PrevPassNodeIndex` of the current subresource node and `NextPassNodeIndex` of the last subresource node.
-
-After iterating over the passes, we need to connect the last and the final subresource nodes in each resource, making each resource's linked list circular. This is simple: after we iterated over all passes, the final subresource nodes for each resource are stored in the last subresource node array. And all subresource nodes that don't have `PrevPassNodeIndex` initialized are the first nodes of the resource. We use this information and traverse the subresource nodes again to initialize the circular links.
+After iterating, the only thing left is to make each linked list circular. To do this, we need to find the first and the last usages of every resource. The first usages correspond to the subresource records without previous index initialized. The last usages are stored in "last usage" array that we just used. We traverse over the subresource records again to initialize the remaining connections.
 
 After this step, we have a linked list of subresources for each resource, and can traverse it both ways.
 
 ## Amplifying multi-frame passes and resources
-Perhaps the most complex part of `ModernFrameGraphBuilder` is resource and pass amplification. This is done in `ModernFrameGraphBuilder::AmplifyResourcesAndPasses()` function. The function has four major steps:  
-1) Preparing the resource remap information;  
-2) Amplifying resources;  
-3) Amplifying render passes;  
-4) Amplifying subresources.  
+Perhaps the most complex part of the build is resource and pass _amplification_. Amplification is splitting each multi-frame pass, resource and subresource into multiple per-frame copies, while preserving the relationship between the objects.
 
-The last step is what makes the function complicated. We've already initialized the links between subresource nodes in the previous step, and these links must be preserved in the amplified version. Moreover, in multi-frame contexts the links between subresources should be *cross-resource*: two resources belonging to adjacent frames should have their last and first subresource nodes connected. This is the reason we can't make the previous step of initializing the links after amplifying the resources; once we've done it, all context about inter-frame connections is lost.
+In this part, we'll use the term **non-amplified** to refer to the passes/resources/subresources _before_ this step. We'll use the term **amplified** to refer to all per-frame copies of a pass/resource/subresource, and **per-frame** to refer to a single pass/resource/subresource copy created in this step.
 
-The terms used here: **non-amplified** pass/resource/subresource refers to the object _before_ this step, **amplified** (range of) passes/resources/subresources refers to all per-frame copies of a single object, and **per-frame** pass/resource/subresource refers to a single copy of the object.
+The function `ModernFrameGraphBuilder::AmplifyResourcesAndPasses()` implements the process of amplification. We break it onto three major steps:  
+1) Amplifying resources;  
+2) Amplifying render passes;  
+3) Amplifying subresources.  
 
-### Preparing the resource remap information
-The function starts with preparing the _resource remap_ list. For each non-amplified resource, this list stores the span of amplified resource copies.
+The last step is what makes the function complicated. We've already initialized the links between subresource records in the previous step, and these links must be preserved in the amplified version. Moreover, in multi-frame contexts the links should be *cross-resource*: the last subresource of a per-frame resource should be connected to the first subresource of the next frame.
 
-To do it, we check all resources referred by each pass, and for each resource we record the total frame count. Since we [can't connect](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#connecting-multi-frame-passes) an M-frame pass to an N-frame pass, we check that no resource has different non-1 frame count in multiple passes. The frame counts are recorded into span sizes in the resource remap list.
+### Amplifying resources
+The function starts with preparing the _resource remap_ list. For each non-amplified resource, this list stores the span of per-frame resource copies.
 
-### Amplifying the resources
-Next, we amplify the resources. We iterate over all resources and create [Frame Count] copies of each one. The base index of each amplified resource span gets recorded into the resource remap list.
+To create this list, we iterate over all passes and check all resources accessed by each pass. For each resource, we check the number of frames for the resource usage in the pass and update the span size for the resource. Since we [can't connect](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#connecting-multi-frame-passes) an M-frame pass to an N-frame pass, we check that no resource has different non-1 frame counts in multiple passes.
+
+Then we iterate over all spans in the remap list and fill each one with the required number of resource copies.
 
 ### Amplifying the render pass objects
-Next, we amplify the render passes. This step is trickier. Since passes can contain several multi-frame resources, we need to take each resource into account to find the total number of per-frame pass copies needed. Also, because frame graph [distinguishes](https://github.com/Sixshaman/SolarTears/wiki/How-the-frame-graph-works#multi-frame-pass-storage) between swapping the passes linearly or by the backbuffer index, we need to find the pass' swap type. Both tasks are handled by `ModernFrameGraphBuilder::FindFrameCountAndSwapType()` function.
+Next, we amplify the render passes. This step is trickier. Since passes can contain several multi-frame resources, we need to iterate over all of them and find the total frame count of the pass. Also, because frame graph [distinguishes](https://github.com/Sixshaman/SolarTears/wiki/How-the-frame-graph-works#multi-frame-pass-storage) between swapping the passes linearly and swapping by the backbuffer index, we need to find the pass swap type.
 
-This function iterates over all resources referenced by the pass and calculates the total frame count as the least common multiplier of resources' frame counts. It also checks `TextureSourceType` member to see if the resource is a backbuffer, and if so, it sets the pass swap type to swap per backbuffer index. These values are used to initialize the entries of `mFrameSpansPerRenderPass` of the frame graph.
+The function `FindFrameCountAndSwapType()` handles both tasks. It iterates over all resources referenced by the given pass and calculates the total frame count of the pass. The frame count is equal to the least common multiplier of frame counts of all resources. 
 
-### Amplifying subresource nodes
-The final and most complex part is amplifying the subresources. First, we allocate the memory for all new nodes, and for each non-amplified subresource record the index of the pass that owned it. We'll use this information to find the correct per-frame indices of the previous and next passes of the subresource.
+The function also checks the source type of each resource to see if it's a backbuffer, and if so, sets the pass swap type to swap per backbuffer index. We use these values to initialize the entries in `ModernFrameGraph::mFrameSpansPerRenderPass`.
 
-After the preparation, we initialize three members of each subresource node: `PrevPassNodeIndex`, `NextPassNodeIndex` and `ResourceMetadataIndex`. To do it, we iterate over all amplified pass spans. For each per-frame pass object in each span we iterate over all allocated subresource nodes. 
+### Amplifying subresources
+The final and most complex part is amplifying the subresources. First, we allocate the memory for all new subresource records. We also create a list that stores the non-amplified pass index of each non-amplified subresource. We'll use this list to find the correct per-frame indices of the previous and next passes for each per-frame subresource.
 
-To initialize the resouce metadata index of the subresource node, we first find the amplified resource span of the subresource's resource. This resource span is stored in the resource remap list. Using the `ResourceMetadataIndex` of the non-amplified subresource node, we get the resource span of the amplified subresource node. Then we find the resource frame index as <pass frame index> modulo <resource span size>. This is the `ResourceMetadataIndex` of the subresource node.
+We need to initialize three members of each subresource record: the previous subresource index, the next subresource index, and the resource id. To do it, we iterate over all amplified passes. For each amplified pass, we iterate over all per-frame copies. For each per-frame pass copy, we iterate over all of its subresources. 
 
-Finding the correct `PrevPassNodeIndex` and `NextPassNodeIndex` is tricky. The previous and the next pass for the subresource can either be in a different frame or in the same frame. The previous and the next pass can have different number of frames as the current pass. There even are scenarious forcing us to create [helper subresource nodes](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#helper-subresources-for-multi-frame-passes).
+First we initialize the resouce id. To do it, we need to find the correct amplified resource span. Using the resource id of the non-amplified subresource, we obtain this span from the resource remap list. Then we calculate the resource id as `<pass frame index> modulo <resource span size>`.
 
-First thing to note: the amplification does not change the order of subresource nodes within the pass. All per-frame passes in amplified pass use the same semantics for each input and output subresource. Moreover, the original non-amplified pass uses the same semantics for its subresource too. This means that to calculate per-frame subresource id in the previous/next pass, we only need to find the per-frame index of the previous/next pass itself.
+Finding the correct indices of the previous and the next subresources is tricky. The previous and the next pass for a subresource can either be in a different frame or in the same frame. The previous and the next pass can have different number of frames from the current pass. In some scenarios, we may even need to create [helper subresources](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#helper-subresources-for-multi-frame-passes).
+
+First thing to note: the amplification does not change the order of subresource nodes within a pass. All per-pass subresource ids in per-frame pass copies are the same as per-pass ids in the original non-amplified pass. This means that if we know per-pass subresource id, we only need to find the correct per-frame pass copy and take its corresponding subresource.
 
 The functions `CalculatePrevPassFrameIndex()` and `CalculateNextPassFrameIndex()` serve this purpose for the previous and the next pass, respectively. Given the non-amplified index of the previous/next pass, the non-amplified index of the current pass, and the frame index of the current pass, they return the correct frame index of the previous/next pass.
 
-Both functions return different results depending if the previous/next pass is within the same frame (i.e. the connection between subresource nodes does not cross frame bounds), or if it's actually in the previous/next frame.
+Both functions return different results depending if the previous/next pass is within the same frame (i.e. the connection between subresources does not cross frame bounds), or if it's actually in the previous/next frame.
 
-Because we sorted the passes in the order of traversal, we can use non-amplified pass indices to check if two passes belong to the same frame or different frames:  
+Because we have sorted the passes in topological order, we can use non-amplified pass indices to check if two passes belong to the same frame or different frames:  
 — If the previous pass index is LESS than the current pass index, they belong to the same frame.  
 — If the previous pass index is GREATER than the current pass index, they belong to different frames.  
 — If the next pass index is GREATER than the current pass index, they belong to the same frame.  
@@ -385,19 +383,23 @@ Because we sorted the passes in the order of traversal, we can use non-amplified
 
 ![FramesPrevNext](https://user-images.githubusercontent.com/8112274/151698048-a2cb5eae-a12d-465f-8bb4-5b73315f946d.png)
 
-If two passes belong to the same frame, the current pass frame index is the same as the previous/next pass frame index. Otherwise in the general case, the previous/next pass frame index is calculated with a formula:  
+If two passes belong to the same frame, the current pass frame index is the same as the previous/next pass frame index. Otherwise, the frame index of previous/next pass is calculated with a formula:  
 `<Previous pass frame index> = (<Current pass frame index> - 1) modulo <Common frame count>`  
 `<Next pass frame index> = (<Current pass frame index> + 1) modulo <Common frame count>`  
 
-Where _common frame count_ is the least common multiplier of frame counts of two passes.
+Where `<Common frame count>` is the least common multiplier of frame counts of two passes.
 
-Moving on. There are two possible cases for the frame index we just obtained: the previous/next pass either has enough frames for this index to be valid, or not. In the first case, we take the per-frame pass object with this pass index, take its subresource node span, and get the necessary subresource. That's it! This is the per-frame previous/next subresource node.
+Moving on. For the frame index we just obtained, there are two possible cases:  
+— There are enough frames in the previous/next pass (frame index < frame count);  
+— There are not enough frames in the previous/next pass (frame index >= frame count).
 
-If the previous/next pass does not have enough frames, we need to create a [helper subresource node](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#helper-subresources-for-multi-frame-passes) for every possible extra frame. The function `AllocateHelperSubresourceSpan()` allocates the necessary number of helper subresources, using a given subresource as a template. The helper subresource with the extra frame index is the per-frame previous/next subresource that we need.
+In the first case, we only need to take the corresponding per-frame copy of the pass, then its subresource span, and then the necessary subresource. That's it, that's our previous/next subresource record!
 
-After finding previous/next subresource, we connect it to the current subresource, initializing `PrevPassNodeIndex` and `NextPassNodeIndex` of two subresource. If frame graph description is complete, these values should be initialized for all subresources after amplification.
+If the previous/next pass does not have enough frames, we need to create a [helper subresource](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#helper-subresources-for-multi-frame-passes) for every extra frame. The function `AllocateHelperSubresourceSpan()` allocates the necessary number of helper subresources, using given subresource as a template. The helper subresource with the extra frame index is the per-frame copy of the previous/next subresource that we need.
 
-After this step, we have all per-frame passes and resources initialized.
+After finding previous/next subresource, we connect it to the current one, initializing the previous and the next indices of two subresource records. If frame graph description is complete, no uninitialized indices should be left after amplification.
+
+After this step, we have all per-frame passes, resources and subresources initialized.
 
 ## Initializing additional resource data
 The function `InitAugmentedResourceData()` initializes the various resource- and subresource-related data:  
