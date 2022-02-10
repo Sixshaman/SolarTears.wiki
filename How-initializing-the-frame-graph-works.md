@@ -460,11 +460,11 @@ Both API-specific builders have a `Build()` function that takes a `FrameGraphDes
 ## Extended pass parameters
 Each render pass [defines](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#pass-parameters) a set of standard parameters. These parameters are further extended for each API with more template magic. This API-specific template magic is defined in [D3D12RenderPassDispatchFuncs.hpp](https://github.com/Sixshaman/SolarTears/blob/master/Sources/SolarTears/Rendering/D3D12/FrameGraph/D3D12RenderPassDispatchFuncs.hpp) and [VulkanRenderPassDispatchFuncs.hpp](https://github.com/Sixshaman/SolarTears/blob/master/Sources/SolarTears/Rendering/Vulkan/FrameGraph/VulkanRenderPassDispatchFuncs.hpp). Each of two files contains:  
 — The function `MakeUniquePass()` to create a `unique_ptr` of the pass of given type;  
-— The function `RegisterPassSubresources()` to initialize the API-specific subresource metadata in a pass;  
-— The function `PropagateSubresourceInfos()` to [horizontally propagate](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#initializing-additional-resource-data) the subresource metadata within a pass.
+— The function `RegisterPassSubresources()` to initialize the [payloads](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#initializing-api-specific-subresource-data) of the pass subresources;  
+— The function `PropagateSubresourceInfos()` to [horizontally propagate](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#propagating-api-specific-subresource-data) the subresource metadata within a pass.
 
 ## Obtaining subresource information
-To create render pass objects, we often need subresource-specific information. In particular, a render pass might need the resource objects or the subresource formats. This data is managed by the frame graph builder.
+To create render pass objects, we often need additional information about the pass subresources. In particular, a render pass might need actual resource objects or subresource formats. This data is managed by the frame graph builder.
 
 To provide the necessary data to each pass object, each API-specific builder defines a set of functions to obtain the data for the given subresource in a given pass:  
 — `GetRegisteredResource()` returns the texture object associated with the subresource;  
@@ -473,17 +473,23 @@ To provide the necessary data to each pass object, each API-specific builder def
 — `GetPreviousPassSubresource*()` functions return the subresource-specific data for the previous pass of the subresource;  
 — `GetNextPassSubresource*()` functions return the subresource-specific data for the next pass of the subresource.
 
-Each API-specific builder defines its own set of functions like this. All functions are implemented similarly. They findd the flat subresource index for the given pass + per-pass subresource index combination, and take the necessary data from `mSubresourceMetadataPayloads` or `mSubresourceMetadataNodesFlat`.
+Each API-specific builder defines its own set of functions like this. All functions are implemented in a similar way. They find the flat index of the subresource for the given combination of pass and per-pass subresource id, and take the necessary data from the subresource record or the subresource payload.
 
-## Subresource metadata payloads
-Both API-specific builders also store additional data records for each subresource node. These records are called `subresource payloads` and stored in `mSubresourceMetadataPayloads` member of each API-specific frame graph. The ith element of `mSubresourceMetadataPayloads` corresponds to ith element of `ModernFrameGraphBuilder::mSubresourceMetadataNodesFlat`.
+## Subresource payloads
+Both API-specific builders store additional data records for each subresource. We call these records _subresource payloads_. Each API-specific frame graph stores the list of subresource payloads:
+```cpp
+//D3D12FrameGraphBuilder.hpp, VulkanFrameGraphBuilder.hpp
+std::vector<SubresourceMetadataPayload> mSubresourceMetadataPayloads;
+```
+
+The ith element of the subresource payload list corresponds to the ith element of the subresource record list.
 
 Both builders define `InitMetadataPayloads()` function that initializes all subresource payloads within the frame graph builder. The initialization happens in three steps:  
-— Initializing the subresource payloads for "primary" passes. We iterating over all render passes and ask each one to initialize the provided subresource span. API-specific render passes define `RegisterPassSubresources()` function to do this;  
-— Initializing the subresource payload for the backbuffer in the present pass. We obtain the necessary values from the swapchain;  
-— Initializing the payloads of [helper subresource nodes](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#helper-subresources-for-multi-frame-passes). We copy the necessary values from the primary nodes.
+1. Initializing the payloads for all passes except present pass. We iterate over all render passes and ask each one to initialize the provided subresource payload span. To do it, we use the per-pass `RegisterPassSubresources()` function.  
+2. Initializing the subresource payload for the backbuffer in the present pass. We obtain the necessary values from the swapchain.  
+3. Initializing the payloads of [helper subresources](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#helper-subresources-for-multi-frame-passes). We copy the necessary values from the primary subresources.
 
-Both builders also define the functions for horizontal and vertical [propagation](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#initializing-additional-resource-data) of the subresource data. The vertical propagation is heavily API-specific; the horizontal propagation happens using `PropagateSubresourceInfos()` functions defined for each pass type.
+Both builders also define the functions for horizontal and vertical [propagation](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#initializing-additional-resource-data) of the subresource data. The vertical propagation is heavily API-specific; the horizontal propagation is implemented in per-pass `PropagateSubresourceInfos()` functions.
 
 # D3D12 frame graph builder
 The class `D3D12::FrameGraphBuilder` implements the specific methods for building `D3D12::FrameGraph`. It's defined in [D3D12FrameGraphBuilder.hpp](https://github.com/Sixshaman/SolarTears/blob/master/Sources/SolarTears/Rendering/D3D12/FrameGraph/D3D12FrameGraphBuilder.hpp).
