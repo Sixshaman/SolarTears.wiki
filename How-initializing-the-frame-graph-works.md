@@ -402,68 +402,63 @@ After finding previous/next subresource, we connect it to the current one, initi
 After this step, we have all per-frame passes, resources and subresources initialized.
 
 ## Initializing additional resource data
-The function `InitAugmentedResourceData()` initializes the various resource- and subresource-related data:  
-— Head subresource nodes for each resource;  
-— API-specific data for each subresource.
+The function `ModernFrameGraphBuilder::InitAugmentedResourceData()` initializes various information for resources and subresources:  
+— Head subresource nodes for resources;  
+— API-specific data for subresources.
 
 ### Initializing resource head nodes
-To traverse all subresources of a given resource, we need to know at least one node of the subresourse linked list. We store this index in `HeadNodeIndex` member of each resource.
+To be able to iterate over all subresources of a resource, we need some subresource to start from. For this purpose, each resource record stores a value called _head node index_. We initialize it in the `InitializeHeadNodes()` function.
 
-For convenience, `HeadNodeIndex` always refers to the earliest used subresouce. Using the fact that passes and their subresource spans are sorted in the order of traversal, we find the earliest subresource node by iterating over all subresources in `mSubresourceMetadataNodesFlat`, and checking if their resource's `HeadNodeIndex` is initialized. If it's not, it's the first time we encountered the usage of the resource; we initialize `HeadNodeIndex` with the current index.
+We iterate over all passes, and for each pass we iterate over all its subresources. For each subresource, we check its resource. If the head node index is uninitialized, we initialize it with the current subresource.
+
+Because we've sorted the passes in topological order, each head node index refers to the earliest usage of the resource. We'll use this fact many times later.
 
 ### Initializing API-specific subresource data
-The function `InitMetadataPayloads()` initializes API-specific subresource information. The function has different implementations in D3D12 and Vulkan. In both cases, it iterates over all pass objects and creates an additional API-specific record for each resource in the pass. The record contains info such as subresource format, pipeline usage flags, miscellaneous flags.
+The function `InitMetadataPayloads()` initializes API-specific subresource information. The function has different implementations in D3D12 and Vulkan. In both cases, it iterates over all pass objects and creates an additional API-specific record for each subresource in the pass. We call this record _subresource payload_. The payload contains things like subresource format, pipeline usage flags, miscellaneous flags, etc.
 
-The record is initialized with pass-specific [template functions](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#pass-parameters) defined in each API. 
+API-specific passes define additional [template functions](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#pass-parameters). The implementations of `InitMetadataPayloads()` use these functions to initialize subresource payloads. 
 
 ### Propagating API-specific subresource data
-Some passes in the previous step don't have enough information to completely initialize API-specific subresource records. For example, the copy pass doesn't know anything about the formats of the input and output resources, besides the fact the formats should be equal. Fortunately, we can *propagate* this data from other subresources.
+Some passes in the previous step don't have enough information to completely initialize subresource payloads. For example, the copy pass doesn't know anything about the formats of the input and output resources, besides the fact the formats should be equal. Fortunately, we can *propagate* this data from other subresources.
 
-Two types of propagation are possible: _vertical propagation_ (between two subresources in a single resource) and _horizontal propagation_ (between two subresources in a single pass). The function `PropagateSubresourcePayloadData()` propagates the data in both ways, continuing until no data is propagated on the iteration.
+Two types of propagation are possible. _Vertical propagation_ happens between two subresources in a single resource. _Horizontal propagation_ happens between two subresources in a single pass. The function `PropagateSubresourcePayloadData()` propagates the data in both ways, trying over and over until any propagation stops happening.
 
-The vertical propagation is implemented in API-specific `PropagateSubresourcePayloadDataVertically()` function. Both in D3D12 and Vulkan, we propagate the data from an earlier subresource to a later subresource. 
+For an example of vertical propagation, consider a resource accessed by two passes. The first pass specifies the format for the resource usage, but the second pass does not. We _vertically propagate_ the format from the first subresource to the second one. The API-specific `PropagateSubresourcePayloadDataVertically()` function implements the vertical propagation. 
 
-For example, consider a resource accessed by two passes. The first pass specifies RGBA8 format for the subresource, the second pass doesn't specify any. We *vertically propagate* RGBA8 from the first subresource to the second one, specifying that it should also use the same format.
-
-The horizontal propagation is implemented in API-specific `PropagateSubresourcePayloadDataHorizontally()` function. In both D3D12 and Vulkan it has a different implementation for each pass.
-
-For example, consider a copy pass. Suppose the input subresource has RGBA8 format, and the output subresource has unspecified format. We know that output subresource should have the same format as the input subresource. Hence, we **horizontally propagate** RGBA8 from the input subresource to the output subresource.
+For an example of horizontal propagation, consider a copy pass. Suppose we know the format of the input subresource, but we don't know the format of the output subresource. Since we know the formats should be equal, we _horizontally propagate_ the input subresource format to the output subresource. The API-specific `PropagateSubresourcePayloadDataHorizontally()` function implements the horizontal propagation.
 
 After this step, we have everything ready for the actual initialization of the real frame graph data.
 
-## Creating the resource objects
-The meaning of a "resource" we've been using up to this point is close to D3D12's `ID3D12Resource*` and Vulkan's `VkImage`. It is an object describing general texture properties.
+## Creating resource objects
+The meaning of a _resource_ we've been using up to this point is close to D3D12's `ID3D12Resource*` and Vulkan's `VkImage`. It is an object describing general texture properties.
 
-The meaning of a "subresource" is close to D3D12's texture descriptor and Vulkan's `VkImageView`. It is an object describing a single usage of a texture.
+The meaning of a _subresource_ is close to D3D12's texture descriptor and Vulkan's `VkImageView`. It is an object describing a single usage of a texture.
 
-We create API-specific texture objects using our `ResourceMetadata` records. Similarly, we create API-specific descriptor/image view objects using our `SubresourceMetadataNode` records. The API-specific functions `CreateTextures()` and `CreateTextureViews()` implement these two processes, respectively. The function `BuildResources()` encapsulates the two calls.
+We create API-specific texture objects using our resource records. Similarly, we create API-specific descriptor/image view objects using our subresource records. The API-specific functions `CreateTextures()` and `CreateTextureViews()` implement these two processes, respectively. The function `ModernFrameGraphBuilder::BuildResources()` encapsulates the two calls.
 
 After this step, all API-specific resource data is initialized.
 
-## Creating the render pass objects
-The API-specific function `BuildPassObjects()` creates API-specific [render pass objects](https://github.com/Sixshaman/SolarTears/wiki/How-the-frame-graph-works#api-specific-render-passes). Both in D3D12 and Vulkan, it iterates over `PassMetadata` records and creates a render pass object of corresponding type for each record.
+## Creating render pass objects
+The implementations of the `ModernFrameGraphBuilder::BuildPassObjects()` function create API-specific [render pass objects](https://github.com/Sixshaman/SolarTears/wiki/How-the-frame-graph-works#api-specific-render-passes). Both in D3D12 and Vulkan, the implementation iterates over render pass records. For each record, it creates a render pass object of corresponding type.
+
+The implementations also initialize the [command list buffer](https://github.com/Sixshaman/SolarTears/wiki/How-the-frame-graph-works#frame-graph-traversal) for the traversal.
 
 After this step, all API-specific pass data is initialized.
 
-## Creating the barriers
-The frame graph stores [two sets](https://github.com/Sixshaman/SolarTears/wiki/How-the-frame-graph-works#barrier-storage) of resource barriers per pass: the barriers before pass and the barriers after pass. The API-specific functions `CreateBeforePassBarriers()` and `CreateAfterPassBarriers` create the corresponding barriers for a given pass. Each API has its own rules for the barriers creation, and we'll talk about these rules later.
+## Creating barriers
+The frame graph stores [two sets](https://github.com/Sixshaman/SolarTears/wiki/How-the-frame-graph-works#barrier-storage) of resource barriers per pass: the barriers before pass and the barriers after pass. The API-specific functions `CreateBeforePassBarriers()` and `CreateAfterPassBarriers` create the corresponding barriers for a given pass. Each API has its own rules for creating the barriers.
 
-The function `BuildBarriers()` iterates over all `PassMetadata` records and calls these functions for each pass.
+The function `ModernFrameGraphBuilder::BuildBarriers()` iterates over all render pass records and calls these functions for each pass.
 
-After this step, the frame graph is almost ready for the traversal.
-
-## Initializing the additional data for traversing
-The final step of the build process is initializing all additional data API-specific frame graphs might need. The API-specific function `InitializeTraverseData()` implements this step. In both D3D12 and Vulkan, it initializes the [temporary buffer](https://github.com/Sixshaman/SolarTears/wiki/How-the-frame-graph-works#frame-graph-traversal) for the traversal.
-
-This concludes the description of `ModernFrameGraphBuilder::Build()` function.
+After this step, the frame graph is ready for traversal.
 
 # API-specific frame graph builders
-The classes `D3D12::FrameGraphBuilder` and `Vulkan::FrameGraphBuilder` implement the API-specific frame graph builder needs: storing specific per-subresource data, creating the actual pass objects, resource objects, and barriers.
+The classes `D3D12::FrameGraphBuilder` and `Vulkan::FrameGraphBuilder` implement API-specific frame graph builder needs: storing API-specific subresource data, and creating the objects for render passes, resources, subresources, and barriers.
 
-Both API-specific builders have a `Build()` function that takes a `FrameGraphDescription` and an additional `FrameGraphBuildInfo` parameter containing the references to high-level manager objects such as memory manager or shader loader. The function saves these references and passes the work to `ModernFrameGraphBuilder::Build()`.
+Both API-specific builders have a `Build()` function that takes a `FrameGraphDescription` and an additional `FrameGraphBuildInfo` parameter. This additional parameter contains the references to high-level manager objects such as memory manager or shader loader. The function saves these references and passes the work to `ModernFrameGraphBuilder::Build()`.
 
 ## Extended pass parameters
-Each render pass [defines](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#pass-parameters) a set of standard parameters. These parameters are further extended for each API, again using the template magic. This magic is defined in [D3D12RenderPassDispatchFuncs.hpp](https://github.com/Sixshaman/SolarTears/blob/master/Sources/SolarTears/Rendering/D3D12/FrameGraph/D3D12RenderPassDispatchFuncs.hpp) and [VulkanRenderPassDispatchFuncs.hpp](https://github.com/Sixshaman/SolarTears/blob/master/Sources/SolarTears/Rendering/Vulkan/FrameGraph/VulkanRenderPassDispatchFuncs.hpp). Each file defines:  
+Each render pass [defines](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#pass-parameters) a set of standard parameters. These parameters are further extended for each API with more template magic. This API-specific template magic is defined in [D3D12RenderPassDispatchFuncs.hpp](https://github.com/Sixshaman/SolarTears/blob/master/Sources/SolarTears/Rendering/D3D12/FrameGraph/D3D12RenderPassDispatchFuncs.hpp) and [VulkanRenderPassDispatchFuncs.hpp](https://github.com/Sixshaman/SolarTears/blob/master/Sources/SolarTears/Rendering/Vulkan/FrameGraph/VulkanRenderPassDispatchFuncs.hpp). Each of two files contains:  
 — The function `MakeUniquePass()` to create a `unique_ptr` of the pass of given type;  
 — The function `RegisterPassSubresources()` to initialize the API-specific subresource metadata in a pass;  
 — The function `PropagateSubresourceInfos()` to [horizontally propagate](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#initializing-additional-resource-data) the subresource metadata within a pass.
