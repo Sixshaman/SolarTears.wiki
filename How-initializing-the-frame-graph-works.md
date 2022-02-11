@@ -492,7 +492,7 @@ Both builders define `InitMetadataPayloads()` function that initializes all subr
 Both builders also define the functions for horizontal and vertical [propagation](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#initializing-additional-resource-data) of the subresource data. The vertical propagation is heavily API-specific; the horizontal propagation is implemented in per-pass `PropagateSubresourceInfos()` functions.
 
 # D3D12 frame graph builder
-The class `D3D12::FrameGraphBuilder` implements the specific methods for building `D3D12::FrameGraph`. It's defined in [D3D12FrameGraphBuilder.hpp](https://github.com/Sixshaman/SolarTears/blob/master/Sources/SolarTears/Rendering/D3D12/FrameGraph/D3D12FrameGraphBuilder.hpp).
+The class `D3D12::FrameGraphBuilder` is defined in [D3D12FrameGraphBuilder.hpp](https://github.com/Sixshaman/SolarTears/blob/master/Sources/SolarTears/Rendering/D3D12/FrameGraph/D3D12FrameGraphBuilder.hpp). It implements the specific methods for building `D3D12::FrameGraph`. 
 
 The class stores the reference to the frame graph being initialized:
 ```cpp
@@ -502,7 +502,7 @@ FrameGraph* mD3d12GraphToBuild;
 The function `D3D12::FrameGraphBuilder::Build()` takes a `D3D12::FrameGraphBuildInfo` parameter. We use this parameter to pass `ID3D12Device*` for the D3D12-specific object initialization, `ShaderManager*` for shader loading and root signature creation, and `MemoryManager*` for allocating the memory for frame graph resources. We store these parameters in the frame graph builder and pass the work to `ModernFrameGraphBuilder::Build()`.
 
 ## Subresources in D3D12 frame graph builder
-Each subresource payload in D3D12 builder defines the resource format in a pass, the resource state in a pass, the index of the descriptor in the corresponding heap, and additional flags:
+Each subresource payload in the D3D12 builder stores the additional data describing the resource usage in the pass. This data is the resource format, the resource state, the index of the descriptor in the corresponding heap, and additional flags:
 ```cpp
 struct SubresourceMetadataPayload
 {
@@ -513,46 +513,46 @@ struct SubresourceMetadataPayload
 };
 ```
 
-The only currently possible flag is `TextureFlagBarrierCommonPromoted`, indicating the resource does not require a transition barrier, and instead relies on [common state promotion](https://docs.microsoft.com/en-us/windows/win32/direct3d12/using-resource-barriers-to-synchronize-resource-states-in-direct3d-12#common-state-promotion).
+The only currently possible flag is `TextureFlagBarrierCommonPromoted`, which indicates that the resource does not require a transition barrier, and instead relies on [common state promotion](https://docs.microsoft.com/en-us/windows/win32/direct3d12/using-resource-barriers-to-synchronize-resource-states-in-direct3d-12#common-state-promotion).
 
-Each pass can access the current format and the previous, current and next state of any of its subresources, using the [corresponding functions](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#obtaining-subresource-information).
+Each pass can access the current format and the previous, the current and the next states of any of its subresources, using the [corresponding functions](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#obtaining-subresource-information).
 
 ## Subresource metadata propagation in D3D12 frame graph builder
 The horizontal [subresource metadata propagation](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#initializing-additional-resource-data) is specific for each pass. Each D3D12 render pass defines a `PropagateSubresourceInfos()` function, which translates the metadata from pass subresources to other pass subresources.
 
-On the other hand, the vertical propagation is implemented in the function `PropagateSubresourcePayloadDataVertically()` of the frame graph builder. The function iterates over all subresources of a given resource, and translates the metadata from each subresource to the next subresource. The translation follows the set of rules:  
+The vertical propagation is implemented in the function `D3D12::FrameGraphBuilder::PropagateSubresourcePayloadDataVertically()`. The function iterates over all subresources of a given resource, and translates the metadata from each subresource to the next subresource. The translation follows the set of rules:  
 1. If the next subresource has unspecified format, we translate the format from the current subresource to the next subresource.
-2. If the current subresource has COMMON state, and the next subresource's state allows the [common state promotion](https://docs.microsoft.com/en-us/windows/win32/direct3d12/using-resource-barriers-to-synchronize-resource-states-in-direct3d-12#common-state-promotion), we mark the next subresource with `TextureFlagBarrierCommonPromoted` flag.  
-3. If the current subresource is marked with `TextureFlagBarrierCommonPromoted`, and we don't call `ExecuteCommandLists()` before using the next subresource, and two subresources have the same state, the next subresource state should still count as "promoted from common". So we mark the next subresource with `TextureFlagBarrierCommonPromoted` too.  
-4. If the current subresource is marked with `TextureFlagBarrierCommonPromoted`, and we call `ExecuteCommandLists()` call between subresource usages, and the current resource state is read-only, the resource state implicitly decays to COMMON. So if the next resource state is again promoteable from COMMON, we mark the next subresource with `TextureFlagBarrierCommonPromoted`.
+2. If the current subresource has COMMON state, and the next subresource state allows [common state promotion](https://docs.microsoft.com/en-us/windows/win32/direct3d12/using-resource-barriers-to-synchronize-resource-states-in-direct3d-12#common-state-promotion), we mark the next subresource as "promoted from common".  
+3. If the current subresource is marked as "promoted from common", and we don't call `ExecuteCommandLists()` before using the next subresource, and two subresources have the same state, the resource should keep the common state promotion flag. We mark the next subresource as "promoted from common". 
+4. If the current subresource is marked as "promoted from common", and we call `ExecuteCommandLists()` between subresource usages, and the current resource state is read-only, the resource state implicitly decays to COMMON on the ECL call. After the decay, the state may be promoted again. If the next subresource state allows the promotion, we mark the next subresource as "promoted from common".
 
-We check for `ExecuteCommandLists()` call between subresource usages by checking the pass queue type of each subresource. If they are different, there's a definetely a `ExecuteCommandLists()` between the usages, otherwise the frame graph is ill-formed.
+We check for `ExecuteCommandLists()` call between subresource usages by checking the pass queue types of two subresource. If they are different, there's a definetely a `ExecuteCommandLists()` between the usages, otherwise the frame graph is ill-formed.
 
 ## Creating the textures in D3D12 frame graph builder
-The implementation of `CreateTextures()` in the D3D12 builder creates the texture objects in three major steps:
-1. Initializing the `D3D12_RESOURCE_DESC1` for each resource to create;
+The implementation of `CreateTextures()` in the D3D12 builder creates texture objects in three major steps:
+1. Initializing `D3D12_RESOURCE_DESC1` for each resource to create;
 2. Allocating a single heap for all resources;
 3. Creating each resource using `ID3D12Device8::CreatePlacedResource1()`.
 
-To initialize the resouce descs, we iterate over all `ResourceMetadata` records in the frame graph. We skip the backbuffer resources, because swapchain manages their creation instead of the frame graph. For each resource, we also need to iterate over all its subresources to fill a few gaps:  
+To initialize the resouce descs, we iterate over all resource records in the frame graph. We skip the backbuffer resources, because swapchain manages their creation. For each resource, we iterate over all its subresources to fill a few gaps:  
 — The resource flags should include all possible states of the resource;  
 — The resource format should be `TYPELESS` if at least two subresources have different formats;  
 — For resources used as RTV or DSV, we want to know the format for the `pOptimizedClearValue` parameter in `CreatePlacedResource()`.
 
-For non-`TYPELESS` resources, the format for `pOptimizedClearValue` is the same as the format in `D3D12_RESOURCE_DESC`. For `TYPELESS` DSV resources, we can calculate the depth-stencil format value from the typeless one. However, for RTV resources it's different. For example, if the resource format is R16_TYPELESS, we don't know if `pOptimizedClearValue` should contain `R16_UNORM` or `R16_FLOAT`. Because of this, we create a separate array for the optimized clear formats for typeless resources.
+For non-`TYPELESS` resources, the format for `pOptimizedClearValue` is the same as the format in `D3D12_RESOURCE_DESC`. For `TYPELESS` DSV resources, we can calculate the depth-stencil format from the typeless one. However, it's not the case for RTV resources. For example, if the resource format is R16_TYPELESS, we don't know if `pOptimizedClearValue` should contain `R16_UNORM` or `R16_FLOAT`. To solve this problem, we keep track of RTV `TYPELESS` resources, and for each such resource we store the format to use in `pOptimizedClearValue`.
 
 In addition, we mark each DSV resource with `D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE`, if we never use it as a shader resource.
 
 After creating the list of resource descs, we allocate the memory for all resources, using `D3D12::MemoryManager`.
 
-In the final step of creating the resources, we iterate over all `ResourceMetadata` records again. We check again if the resource is a backbuffer; if it is, we grab an image from the swapchain. Otherwise, we take the `D3D12_RESOURCE_DESC` we filled earlier for the resource and create an `ID3D12Resource*` object. In both cases, we add the resource to the frame graph resource list.
+In the final step of creating the resources, we iterate over all `ResourceMetadata` records again. We check again if the resource is a backbuffer; if it is, we grab an image from the swapchain. Otherwise, we take `D3D12_RESOURCE_DESC` we filled earlier and create an `ID3D12Resource*` object. In both cases, we add the resource to the frame graph resource list.
 
 For each resource we create, we set the `InitialState` parameter of `CreatePlacedResource()` to the state of the last subresource. It effectively puts each resource in "just before the next frame" state.
 
 ## Creating the descriptors in D3D12 frame graph builder
-The implementation of `CreateTextureViews()` in D3D12 frame graph builder creates SRV/UAV/RTV/DSV descriptors for the frame graph subresources. We only create new descriptors if necessary: two subresources within a resource with the same format and same usage share the descriptor, and some resource states (i.e. COPY_DEST) do not need a descriptor at all.
+The implementation of `CreateTextureViews()` in D3D12 frame graph builder creates SRV/UAV/RTV/DSV descriptors for frame graph subresources. Keep in mind that there's no 1:1 correspondence between subresources and descriptors. If two subresources of a single resource have the same format and the same state, they share the same descriptor. Some states of subresources, such as COPY_DEST, do not correspond to descriptors at all.
 
-The frame graph manages the descriptor heaps of all three types: RTV, DSV and CBV/SRV/UAV. The last one is non-shader-visible and is only [used as backup storage](https://github.com/Sixshaman/SolarTears/wiki/How-the-frame-graph-works#api-specific-descriptor-storage). The descriptor heap manager copies the descriptors from this heap to the shader visible heap after the frame graph initialization. This feature lets us manage the scene and frame graph descriptors separately.
+The frame graph stores the descriptor heaps of all three types: RTV, DSV and CBV/SRV/UAV. The last one is non-shader-visible and only [used as backup storage](https://github.com/Sixshaman/SolarTears/wiki/How-the-frame-graph-works#api-specific-descriptor-storage). The descriptor heap manager copies the descriptors from this heap to the shader visible heap after the frame graph initialization. This is convenient, because we can destroy and recreate the descriptor heap without worrying about other descriptors used in the engine.
 
 We create the descriptors in the corresponding heap based on the subresource state:  
 — If the state is `NON_PIXEL_SHADER_RESOURCE` or `PIXEL_SHADER_RESOURCE`, we create an SRV descriptor in the SRV/UAV/CBV heap;  
@@ -564,9 +564,9 @@ We create the descriptors in the corresponding heap based on the subresource sta
 
 First, we need to find how many descriptors we need to create. For each descriptor heap type, we create a list of subresources. We'll use the ith subresource in each list to create the ith descriptor in the corresponding heap.
 
-We iterate over all resources in the frame graph builder, and for each resource we iterate over its subresources. For each subresource we check the state. If the state requires a descriptor, we check if we already have a descriptor index for this (resource, format, descriptor type) triplet. If we do, assign this descriptor index to the subresource. Otherwise, assign a new one, remember it for this triplet, and store the subresource index in the per-heap subresource list. 
+We iterate over all resources in the frame graph builder, and for each resource we iterate over all its subresources. For each unique (subresource format, descriptor type) pair, we add the subresource to the corresponding per-heap list. 
 
-Now when we know the number of descriptors of each type, we create the descriptor heap objects. After that, we iterate over each list of subresources and create the descriptor object of corresponding type in the corresponding heap.
+Now when we know the number of descriptors of each type, we create the descriptor heap objects. After that, we iterate over each per-heap list of subresources. For each subresource, we create the descriptor object of corresponding type in the corresponding heap.
 
 ## Creating the barriers in D3D12 frame graph builder
 The functions `CreateBeforePassBarriers()` and `CreateAfterPassBarriers()` create the resource barriers to execute before the given pass and after the given pass, respectively. In both cases, we have a set of rules indicating which barrier we need, and if we need a barrier at all. These rules depend on the on the previous/next resource state, previous/next pass queue, and on the common state promotion.
@@ -577,49 +577,49 @@ There are several principles these rules are based on:
 — If the state of a resource changes between two passes, and the subresource does not fall into the category of common state promotion/decay, we need a resource transiton barrier;  
 — If the state of a resource changes between two passes, and two passes have different queue types, the barrier should belong to the pass that recognizes both states.
 
-In case of ambiguity, where both after-pass barrier for the previous pass and before-pass barrier for the current pass are valid choices, we choose the first option.
+In case of ambiguity, where both after-pass barrier in the previous pass and before-pass barrier in the current pass are valid choices, we choose the first option.
 
-For before-pass barriers, we compare each subresource in the pass with the subresource in the previous pass. The rules are:
+For before-pass barriers, we compare each subresource in the pass with the subresource in the previous pass. The rules for creating a barrier are:
 1. If both passes have the same queue type, and both subresources have the same resource state, we don't need a barrier.
-2. If both passes have the same queue type, the previous state was PRESENT, and the current subresource is marked as "promoted from common", the state is promoted from PRESENT. We don't need a barrier.
-3. If both passes have the same queue type, and the current state is PRESENT, we have already created the barrier for this pair of subresources for the previous pass.
+2. If both passes have the same queue type, and the previous state was PRESENT, and the current subresource is marked as "promoted from common", the state is promoted from PRESENT. We don't need a barrier.
+3. If both passes have the same queue type, and the current state is PRESENT, we have already created the barrier for this pair of subresources when processing the previous pass.
 4. If both passes have the same queue type in other cases, we create a new transition barrier.
 5. If the command queue switches from Graphics to Compute between passes, and the current subresource is marked as "promoted from common", we don't need a barrier.
-6. If the queue switches from Graphics to Compute, the previous subresource is read-only and marked as "promoted from common", and the current subresource isn't marked as "promoted from common", the subresource state decays to COMMON on the `ExecuteCommandLists()`, but is not promoted again on the new queue. We create a new transition barrier.
+6. If the queue switches from Graphics to Compute, the previous subresource is read-only and marked as "promoted from common", and the current subresource isn't marked as "promoted from common", the subresource state decays to COMMON on `ExecuteCommandLists()`, but is not promoted again on the new queue. We create a new transition barrier.
 7. If the queue switches from Graphics to Compute, and both subresources have the same resource state, we don't need a barrier.
-8. If the queue switches from Graphics to Compute in other cases, we have already created the barrier for this pair of subresources for the previous pass.
+8. If the queue switches from Graphics to Compute in other cases, we have already created the barrier for this pair of subresources when processing the previous pass.
 9. If the queue switches from Compute to Graphics, and the current subresource is marked as "promoted from common", we don't need a barrier.
 10. If the queue switches from Compute to Graphics, the previous subresource is read-only and marked as "promoted from common", and the current subresource isn't marked as "promoted from common", the subresource state decays to COMMON on the `ExecuteCommandLists()`, but is not promoted again on the new queue. We create a new transition barrier.
-11. If the queue switches from Compute to Graphics, and both subresource states are recognized by the compute queue, we have already created the barrier for this pair of subresources for the previous pass.
-12. If the queue switches from Compute to Graphics, and the new state is not recognized by the compute queue, we need a new transition barrier.
+11. If the queue switches from Compute to Graphics, and both subresource states are recognized by the compute queue, we have already created the barrier for this pair of subresources when processing the previous pass.
+12. If the queue switches from Compute to Graphics, and the new state is not recognized by the compute queue, we create a new transition barrier.
 13. If the queue switches from Compute to Graphics, and both subresources have the same resource state, we don't need a barrier.
 14. If the queue switches from Compute or Graphics to Copy, the previous subresource is read-only and marked as "promoted from common", the state decays to COMMON on the `ExecuteCommandLists()` call. Because COMMON is the only valid state on Copy queue, we don't need a barrier.
-15. If the queue switches from Compute or Graphics to Copy in other cases, we have already created the barrier for this pair of subresources for the previous pass.
+15. If the queue switches from Compute or Graphics to Copy in other cases, we have already created the barrier for this pair of subresources when processing the previous pass.
 16. If the queue switches from Copy to Compute or Graphics, and the current subresource is marked as "promoted from common", we don't need a barrier.
 17. If the queue switches from Copy to Compute or Graphics, and the current subresource is not marked as "promoted from common", we create a new transition barrier.
 
-For after-pass barriers, we compare each subresource in the pass with the subresource in the next pass. The rules are:
+For after-pass barriers, we compare each subresource in the pass with the subresource in the next pass. The rules for creating a barrier are:
 1. If both passes have the same queue type, and both subresources have the same resource state, we don't need a barrier.
 2. If both passes have the same queue type, the current subresource is read-only and marked as "promoted from common", and the next state is PRESENT, the state decays to PRESENT. We don't need a barrier.
-3. If both passes have the same queue type, and the next state is PRESENT in other cases, we need a transition barrier to PRESENT.
-4. If both passes have the same queue type in other cases, we'll create the barrier for this pair of subresources for the next pass. 
+3. If both passes have the same queue type, and the next state is PRESENT in other cases, we create a new transition barrier to PRESENT.
+4. If both passes have the same queue type in other cases, we will create the barrier for this pair of subresources when processing the next pass. 
 5. If the command queue switches from Graphics to Compute between passes, and the next subresource is marked as "promoted from common", we don't need a barrier.
-6. If the queue switches from Graphics to Compute, the current subresource is read-only and marked as "promoted from common", and the next subresource isn't marked as "promoted from common", the subresource state decays to COMMON on the `ExecuteCommandLists()`, but is not promoted again on the new queue. We'll create the barrier for this pair of subresources for the next pass.
+6. If the queue switches from Graphics to Compute, the current subresource is read-only and marked as "promoted from common", and the next subresource isn't marked as "promoted from common", the subresource state decays to COMMON on the `ExecuteCommandLists()`, but is not promoted again on the new queue. We will create the barrier for this pair of subresources when processing the next pass.
 7. If the queue switches from Graphics to Compute, and both subresources have the same resource state, we don't need a barrier.
-8. If the queue switches from Graphics to Compute in other cases, we need a transition barrier.
+8. If the queue switches from Graphics to Compute in other cases, we create a new transition barrier.
 9. If the queue switches from Compute to Graphics, and the next subresource is marked as "promoted from common", we don't need a barrier.
-10. If the queue switches from Compute to Graphics, the current subresource is read-only and marked as "promoted from common", and the next subresource isn't marked as "promoted from common", the subresource state decays to COMMON on the `ExecuteCommandLists()`, but is not promoted again on the new queue. We'll create the barrier for this pair of subresources for the next pass. We don't need a barrier.
+10. If the queue switches from Compute to Graphics, the current subresource is read-only and marked as "promoted from common", and the next subresource isn't marked as "promoted from common", the subresource state decays to COMMON on the `ExecuteCommandLists()`, but is not promoted again on the new queue. We will create the barrier for this pair of subresources when processing the next pass.
 11. If the queue switches from Compute to Graphics, the current subresource is read-only and marked as "promoted from common", and the next subresource state is PRESENT, the state decays to PRESENT. We don't need a barrier.
-12. If the queue switches from Compute to Graphics, and both subresource states are recognized by the compute queue, we need a transition barrier.
-13. If the queue switches from Compute to Graphics, and the new state is not recognized by the compute queue, we need a barrier, but we can't execute it on this queue. We'll create the barrier for this pair of subresources for the next pass.
+12. If the queue switches from Compute to Graphics, and both subresource states are recognized by the compute queue, we create a new transition barrier.
+13. If the queue switches from Compute to Graphics, and the new state is not recognized by the compute queue, we need a barrier, but we can't execute it on this queue. We will create the barrier for this pair of subresources when processing the next pass.
 14. If the queue switches from Compute to Graphics, and both subresources have the same resource state, we don't need a barrier.
 15. If the queue switches from Compute or Graphics to Copy, the current subresource is read-only and marked as "promoted from common", the state decays to COMMON on the `ExecuteCommandLists()` call. Because COMMON is the only valid state on Copy queue, we don't need a barrier.
-16. If the queue switches from Compute or Graphics to Copy in other cases, we need a new transition barrier.
+16. If the queue switches from Compute or Graphics to Copy in other cases, we create a new transition barrier.
 17. If the queue switches from Copy to Compute or Graphics, and the next subresource is marked as "promoted from common", we don't need a barrier.
-18. If the queue switches from Copy to Compute or Graphics, and the next subresource is not marked as "promoted from common", we need a barrier, but we can't execute it on this queue. We'll create the barrier for this pair of subresources for the next pass.
+18. If the queue switches from Copy to Compute or Graphics, and the next subresource is not marked as "promoted from common", we need a barrier, but we can't execute it on this queue. We will create the barrier for this pair of subresources when processing the next pass.
 
 # Vulkan frame graph builder
-The class `Vulkan::FrameGraphBuilder` is defined in [VulkanFrameGraphBuilder.hpp](https://github.com/Sixshaman/SolarTears/blob/master/Sources/SolarTears/Rendering/Vulkan/FrameGraph/VulkanFrameGraph.hpp). It implements methods to initialize `Vulkan::FrameGraph`.
+The class `Vulkan::FrameGraphBuilder` is defined in [VulkanFrameGraphBuilder.hpp](https://github.com/Sixshaman/SolarTears/blob/master/Sources/SolarTears/Rendering/Vulkan/FrameGraph/VulkanFrameGraph.hpp). It implements the methods to initialize `Vulkan::FrameGraph`.
 
 The builder stores a reference to the frame graph being initialized:
 ```cpp
@@ -631,12 +631,12 @@ The `Build()` function in the Vulkan frame graph takes an additional `Vulkan::Fr
 ## Descriptor validation in Vulkan frame graph builder
 Unlike the D3D12 builder, the Vulkan builder has an additional step of _validating the descriptors_, implemented in `ValidateDescriptors()` function.
 
-The frame graph in Vulkan [stores](https://github.com/Sixshaman/SolarTears/wiki/How-the-frame-graph-works#api-specific-descriptor-storage) all per-pass descriptors in a single large list. Each render pass refers to a range in this list. For several reasons, we can only create this list of descriptors after initializing all passes. The step of validating the desciptors iterates over all passes and initializes the range for each one.
+The frame graph in Vulkan [stores](https://github.com/Sixshaman/SolarTears/wiki/How-the-frame-graph-works#api-specific-descriptor-storage) all per-pass descriptors in a single large list. Each render pass refers to a range in this list. For several reasons, we can only create this list of descriptors after initializing all passes. The step of validating the desciptors iterates over all passes and initializes each per-pass range.
 
 The whole process of Vulkan descriptor management will be described in another article.
 
 ## Subresources in Vulkan frame graph builder
-The [subresource payloads](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#subresource-metadata-payloads) in `Vulkan::FrameGraphBuilder` define several Vulkan-specific values for each particular subresource in its pass. These values are image format, aspect flags, layout, usage flags, pipeline stage flags, access flags, frame graph-specific image view index, and miscellaneous flags:
+[Subresource payloads](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#subresource-metadata-payloads) in `Vulkan::FrameGraphBuilder` store several Vulkan-specific values for each particular subresource, related to its usage in its pass. These values are image format, aspect flags, layout, usage flags, pipeline stage flags, access flags, frame graph-specific image view index, and miscellaneous flags:
 ```cpp
 //Additional Vulkan-specific data for each subresource metadata node
 struct SubresourceMetadataPayload
@@ -656,12 +656,12 @@ struct SubresourceMetadataPayload
 
 Two possible miscellaneous flags are `TextureFlagAutoBeforeBarrier` and `TextureFlagAutoAfterBarrier`, indicating that we don't create a before-pass barrier or an after-pass barrier, respectively, for the subresource. Instead, the resource state transition is managed by `VkRenderPass`.
 
-The builder provides the methods to access these values for each particular subresource, as well as the previous and the next pass values, using the [corresponding functions](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#obtaining-subresource-information). We use these methods to initialize `VkSubpassDependency` values when creating render pass objects. 
+The builder provides the methods to access these values for each particular subresource, as well as the values in the previous and the next passes, using the [corresponding functions](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#obtaining-subresource-information). We use these values to initialize `VkSubpassDependency`s when creating render pass objects. 
 
 ## Subresource metadata propagation in Vulkan frame graph builder
-As with the D3D12 builder, the horizontal [subresource metadata propagation]([propagation](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#initializing-additional-resource-data) is pass-specific and implemented in per-pass `PropagateSubresourceInfos()` functions. These functions translate the metadata from subresources to other subresources within a pass.
+As with the D3D12 builder, the horizontal [subresource metadata propagation](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#initializing-additional-resource-data) is pass-specific and implemented in per-pass `PropagateSubresourceInfos()` functions. These functions translate the metadata from subresources to other subresources within a pass.
 
-The vertical propagation is implemented in the frame graph builder. For the given resource, it iterates over its subresources, and for each subresource it translates the metadata to the next one, based on the set of rules:
+The vertical propagation is implemented in `Vulkan::FrameGraphBuilder::PropagateSubresourcePayloadDataVertically()`. For the given resource, it iterates over its subresources, and for each subresource it translates the metadata to the next one, based on the set of rules:
 1. If the next subresource has image `Aspect` flags uninitialized, we translate the flags from the current one;  
 2. If the next subresource has its `Format` uninitialized, we translate the format from the current one;
 3. If two subresources have the same queue family index and the same resource layout, but they have different `Access` flags, we translate the access flags from the current subresource to the next one **and the other way around.**
@@ -669,70 +669,68 @@ The vertical propagation is implemented in the frame graph builder. For the give
 The last rule ensures that access mask for each subresource covers all possible states between two barriers.
 
 ## Creating the images in Vulkan frame graph builder
-The implementation of `CreateTextures()` in the Vulkan builder creates all `VkImage` objects for the frame graph. It happens in four steps:
+The implementation of `CreateTextures()` in the Vulkan builder creates all `VkImage` objects in the frame graph. It happens in four steps:
 1. Creating a `VkImage` object for each non-backbuffer image;
 2. Initializing a `VkImageMemoryBarrier` for each image to set the initial state;
 3. Allocating the memory for all non-backbuffer images;
 4. Executing the resouce state initialization barriers.
 
-To create `VkImage` objects, we need to fill `VkImageCreateInfo` entries for each image. There are two things to consider. First, the usage flags should cover the usages of all subresources. Second, if at least two subresources have different formats, we need to set the `VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT` flag. We iterate over all of subresources of each resource to initialize these values.
+To create `VkImage` objects, we need to fill `VkImageCreateInfo` entries for each image. There are two things to consider. First, the usage flags should cover the usages of all subresources. Second, if at least two subresources have different formats, we need to set the `VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT` flag. We iterate over all subresources of each resource to initialize these values.
 
 After initializing `VkImageCreateInfo`, we create a `VkImage` object and add it to the frame graph resource list. For each non-backbuffer image, we also fill a `VkBindImageMemoryInfo` structure, and initialize an entry in `FrameGraph::mOwnedImageSpans`. This entry in owned image spans marks the image as "managed by frame graph" instead of "managed by swapchain".
 
 We add the backbuffer images directly to the frame graph resource list, without any extra steps.
 
-After that, we initialize the initial state barrier for each image, including backbuffer ones. The barrier sets the resource layout, access mask, and queue family index. We take these values from the last subresource node of each resource, putting each image in "right before the next frame" state.
+After that, we initialize the initial state barrier for each image, including backbuffer ones. The barrier sets the resource layout, access mask, and queue family index. We take these values from the last subresource of each resource, putting each image in "right before the next frame" state.
 
-Next, we initialize the image memory using `Vulkan::MemoryManager` passed in the call to `Build()`. Finally, we record the image barrier calls, and wait for the graphics queue to execute them.
+Next, we initialize the image memory using `Vulkan::MemoryManager`. Finally, we record the image barrier calls, and wait for the graphics queue to execute them.
 
 ## Creating the image views in Vulkan frame graph builder
-The implementation of `CreateTextureViews()` in `Vulkan::FrameGraphBuilder` creates all `VkImageView` objects for the frame graph subresources. We only create an image view if it's required: some subresource usages don't need an image view object, and two subresources of the same resource can share a `VkImageView` if they have the same format, same access mask, and same subresource slice.
+The implementation of `CreateTextureViews()` in `Vulkan::FrameGraphBuilder` creates all `VkImageView` objects corresponding to frame graph subresources. We only create an image view if it's necessary: some subresource usages don't need an image view object, and two subresources of the same resource can share a `VkImageView` if they have the same format, the same access mask, and the same subresource slice.
 
 We never create image views for [helper subresources](https://github.com/Sixshaman/SolarTears/wiki/How-initializing-the-frame-graph-works#helper-subresources-for-multi-frame-passes).
 
-There is only a handful of cases when we need an image view over an image. We check for them by checking the subresource usage flags. These cases are:  
+There is only a handful of cases when we need an image view in Vulkan functions. We check for these cases by checking the subresource usage flags. These cases are:  
 — Accessing the image in shaders (`USAGE_SAMPLED_BIT`, `USAGE_STORAGE_BIT`, `USAGE_INPUT_ATTACHMENT_BIT`, `TRANSIENT_ATTACHMENT_BIT`);  
 — Rendering to the image (`COLOR_ATTACHMENT_BIT`, `DEPTH_STENCIL_ATTACHMENT_BIT`, `TRANSIENT_ATTACHMENT_BIT`);  
-— Using the image as fragment density map (`FRAGMENT_DENSITY_MAP_BIT_EXT`);  
-— Using the image as shading rate mask (`SHADING_RATE_ATTACHMENT_BIT_KHR`).
+— Using the image as a fragment density map (`FRAGMENT_DENSITY_MAP_BIT_EXT`);  
+— Using the image as a shading rate mask (`SHADING_RATE_ATTACHMENT_BIT_KHR`).
 
-For each resource in the frame graph builder, we iterate over its subresources and check if any of the bits above is set in the usage flags. If it's the case, we check if we already have an image view for this (resource, format, aspect mask) triplet. If we do, we assign the index of this image view to `ImageViewIndex` field of the subresource. Otherwise, we create a new image view, using the `CreateImageView()` helper function.
+For each resource in the frame graph builder, we iterate over its subresources and check if any of the bits above is set in the usage flags. If it's the case, we check if we already have an image view for this (resource, format, aspect mask) triplet. If we do, we assign the index of the image view to the image view index of the subresource payload. If we don't, we create a new one, using the `CreateImageView()` helper function, and assign the index of the new one. 
 
 ## Creating the barriers in Vulkan frame graph builder
-The functions `CreateBeforePassBarriers()` and `CreateAfterPassBarriers()` create the before-pass and after-pass image memory barriers for the given frame graph pass. Both functions create the barrier based on the set of rules. These rules depend on the resource layout change and queue family change.
+The functions `CreateBeforePassBarriers()` and `CreateAfterPassBarriers()` create the before-pass and after-pass image memory barriers for the given frame graph pass. Both functions create the barriers based on the set of rules. These rules depend on the image layout change and queue family change.
 
-The general principles for these rules are:
-— If neither queue family nor image layout of the subresource changes between two passes, no barrier is needed;
-— If queue family stays the same, but image layout changes, we need the layout change barrier;
+The general principles for these rules are:  
+— If neither queue family nor image layout of the subresource changes between two passes, no barrier is needed;  
+— If queue family stays the same, but image layout changes, we need a layout change barrier;  
 — If queue family changes, we need a pair of acquire + release barriers.
 
-In case of ambiguity, where both after-pass barrier for the previous pass and before-pass barrier for the current pass are valid choices, we choose the second option.
+In case of ambiguity, where both after-pass barrier in the previous pass and before-pass barrier in the current pass are valid choices, we choose the second option.
 
-The aspect mask for the barriers covers the aspect masks of both subresources in each barrier.
+The aspect mask for each barrier covers the aspect masks of both subresources.
 
-For before-pass barriers, we compare each subresource in the pass with the subresource in the previous pass. We don't need a barrier if the current subresource is marked with `TextureFlagAutoBeforeBarrier`, or the previous subresource is marked with `TextureFlagAutoAfterBarrier`. The rules are:
-1. If both subresources have the same image layout and same queue family index, we don't need a barrier.
-2. If both subresources have the same queue family index, and the current subresource has PRESENT layout, we have already created the barrier for this pair of subresources for the previous pass.
-3. If both subresources have the same queue family index, but different image layouts in other cases, we create a layout change barrier.
-4. If two subresources have different queue family indices and the same image layout, we create an image acquire barrier.
-5. If two subresources have different queue family indices and different image layouts, we create an image acquire barrier with the layout change.
-6. If two subresources have different queue family indices and the previous layout was PRESENT, we're transitioning the resource from the dedicated present queue. We create an image acquire barrier.
-7. If two subresources have different queue family indices and the current layout is PRESENT, we're transitioning the resource to the dedicated present queue. We create an image acquire barrier.
+For before-pass barriers, we compare each subresource in the pass with the subresource in the previous pass. We don't need a barrier if the current subresource is marked with `TextureFlagAutoBeforeBarrier`, or the previous subresource is marked with `TextureFlagAutoAfterBarrier`. Otherwise, the rules for creating a barrier are:
+1. If both subresources have the same image layout and the same queue family index, we don't need a barrier.
+2. If both subresources have the same queue family index, and the current subresource has PRESENT layout, we have already created the barrier for this pair of subresources when processing the previous pass.
+3. If both subresources have the same queue family index, but different image layouts in other cases, we create a new layout change barrier.
+4. If two subresources have different queue family indices and the same image layout, we create a new image acquire barrier.
+5. If two subresources have different queue family indices and different image layouts, we create a new image acquire barrier with the layout change.
+6. If two subresources have different queue family indices and the previous layout was PRESENT, we're transitioning the resource from the dedicated present queue. We create a new image acquire barrier.
+7. If two subresources have different queue family indices and the current layout is PRESENT, we're transitioning the resource to the dedicated present queue. We create a new image acquire barrier.
 
-For after-pass barriers, we compare each subresource in the pass with the subresource in the next pass. We don't need a barrier if the current subresource is marked with `TextureFlagAutoAfterBarrier`, or the next subresource is marked with `TextureFlagAutoBeforeBarrier`. The rules are:
-1. If both subresources have the same image layout and same queue family index, we don't need a barrier.
-2. If both subresources have the same queue family index, and the next subresource has PRESENT layout, we create a layout change barrier.
-3. If both subresources have the same queue family index, but different image layouts in other cases, we'll create the barrier for this pair of subresources for the next pass.
-4. If two subresources have different queue family indices and the same image layout, we need an image release barrier.
-5. If two subresources have different queue family indices and different image layouts, we create an image release barrier with the layout change.
-6. If two subresources have different queue family indices and the current layout is PRESENT, we're transitioning the resource from the dedicated present queue. We create an image release barrier.
-7. If two subresources have different queue family indices and the next layout is PRESENT, we're transitioning the resource to the dedicated present queue. We create an image release barrier.
+For after-pass barriers, we compare each subresource in the pass with the subresource in the next pass. We don't need a barrier if the current subresource is marked with `TextureFlagAutoAfterBarrier`, or the next subresource is marked with `TextureFlagAutoBeforeBarrier`. Otherwise, the rules for creating a barrier are:
+1. If both subresources have the same image layout and the same queue family index, we don't need a barrier.
+2. If both subresources have the same queue family index, and the next subresource has PRESENT layout, we create a new layout change barrier.
+3. If both subresources have the same queue family index, but different image layouts in other cases, we will create the barrier for this pair of subresources when processing the next pass.
+4. If two subresources have different queue family indices and the same image layout, we create a new image release barrier.
+5. If two subresources have different queue family indices and different image layouts, we create a new image release barrier with the layout change.
+6. If two subresources have different queue family indices and the current layout is PRESENT, we're transitioning the resource from the dedicated present queue. We create a new image release barrier.
+7. If two subresources have different queue family indices and the next layout is PRESENT, we're transitioning the resource to the dedicated present queue. We create a new image release barrier.
 
 # Creating the frame graph 
 After covering the internal details, we'll talk about how to use them.
 
-We recreate the frame graph each time the window resolution changes. The window resize callback calls the `Engine::CreateFrameGraph()` function. In this function we initialize the frame graph config with the new resolution, fill up the frame graph description, and call `Renderer::InitFrameGraph()`.
+We recreate the frame graph each time the window resolution changes. The window resize callback calls the `Engine::CreateFrameGraph()` function. In this function we initialize the frame graph config with the new resolution, fill the frame graph description, and call `Renderer::InitFrameGraph()`.
 
-Both D3D12 and Vulkan renderers recreate their internal `FrameGraph` object, initialize the frame graph builder, and call `Build().` After building the frame graph, the renderers reinitialize their descriptor heaps/descriptor pools. This process will be covered in separate articles.
-
-At this point, the frame graph is ready for traversing.
+Both D3D12 and Vulkan renderers in `InitFrameGraph()` recreate their internal `FrameGraph` object, initialize the frame graph builder, and call `Build().` After building the frame graph, the renderers reinitialize their descriptor heaps/descriptor pools. This process will be covered in separate articles.
